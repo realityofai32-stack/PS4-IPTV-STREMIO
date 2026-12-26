@@ -2,16 +2,14 @@ V7 Player 1.2.0 pictures
 
 Captured on the developer's PS4 (base console, system software 13.02) with the PS4's own screenshot function, in V7
 Player Premium 1.2.0, and re-encoded from their pixels only, without the capture's metadata:
-  home.jpg, discover.jpg, series.jpg, movies.jpg, themes.jpg, add_source.jpg
-Film and series artwork and titles belong to their owners. They come from the catalogs of the developer's own Stremio
-add-ons, identify works, and imply no affiliation with or endorsement by their owners. V7 Player includes no content.
+  home.jpg, discover.jpg, series.jpg, themes.jpg, add_source.jpg
 
 Drawn by V7 Player 1.2.0's own interface code on a PC (tests/ui-preview), not PS4 captures:
-  film.jpg, sources.jpg, player.jpg, livetv.jpg, livetv_guide.jpg, channels.jpg,
-  home_aurora.jpg, home_dusk.jpg
-The channels, the programme guide, the add-ons and the stream list in them are invented for the pictures. The films are:
-- Tears of Steel (2012), (c) Blender Foundation | mango.blender.org, Creative Commons Attribution 3.0
-- Sintel (2010), (c) Blender Foundation | durian.blender.org, Creative Commons Attribution 3.0
-- Charge (2022), (c) Blender Foundation | studio.blender.org, Creative Commons Attribution 4.0
-- Metropolis (1927), the film's period artwork
-V7 Player is not affiliated with or endorsed by the Blender Foundation.
+  movies.jpg, film.jpg, sources.jpg, player.jpg, livetv.jpg, livetv_guide.jpg, channels.jpg, home_aurora.jpg,
+  home_dusk.jpg
+The channels, the programme guide, the sources with their file names and sizes, and the viewing progress in them are
+invented for the pictures. Where a film or a channel appears to play, the film's artwork stands in for the video.
+
+Film and series titles, artwork, descriptions and ratings are shown as Stremio's public catalog (Cinemeta) gives them.
+They belong to their owners, identify works, and imply no affiliation with or endorsement by their owners. V7 Player
+includes no content.

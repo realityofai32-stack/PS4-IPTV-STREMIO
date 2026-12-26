@@ -419,7 +419,7 @@ def post_120(out, screens):
     centred_text(im, d, 322, 'A completely new look for Stremio and IPTV', g.font('semibold', 50), g.TEXT)
     pill_centre(d, w, 978, 'Free update · new interface, themes, faster starts, downloads from direct links', g.font('semibold', 27))
     f = g.font('medium', 16)
-    t = 'Tears of Steel © Blender Foundation · mango.blender.org · CC BY 3.0'
+    t = 'Film artwork belongs to its owners · V7 Player includes no content'
     d.text((w - 24 - d.textlength(t, font=f), 1080 - 30), t, font=f, fill=FAINT)
     im.save(os.path.join(out, 'patreon-post-1.2.0.png'), optimize=True)
 

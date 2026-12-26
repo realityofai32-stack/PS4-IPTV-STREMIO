@@ -133,10 +133,9 @@ after starting?** That was fixed in 1.1.1, and 1.2.0 includes the fix.
 - **Your own files** from USB drives, SMB network shares, Jellyfin and Emby.
 - **Seven languages:** English, Turkish, German, Spanish, French, Portuguese and Russian.
 
-<sub>Home, Discover, Series, Movies, Themes and Add Source were captured on a PS4 with V7 Player Premium 1.2.0; film and
-series artwork belongs to its owners. Film page, Sources, Player, the Live TV pictures and the Aurora and Dusk pictures show the same interface
-drawn on a PC, with invented channels and add-ons, open films (Tears of Steel, Sintel and Charge, © Blender Foundation,
-CC BY) and Metropolis (1927).
+<sub>Home, Discover, Series, Themes and Add Source were captured on a PS4 with V7 Player Premium 1.2.0; film and
+series artwork belongs to its owners. The other interface pictures show the same interface drawn on a PC, with invented channels, sources and
+progress, and film artwork standing in for the video. V7 Player includes no content.
 [CREDITS.txt](docs/screenshots/1.2.0/CREDITS.txt)</sub>
 
 ## Lite and Premium

@@ -145,7 +145,7 @@ def comparison(out):
     # Premium
     x0, y0, x1, y1 = 740, 150, 1540, 830
     d.rounded_rectangle((x0, y0, x1, y1), 28, fill=CARD, outline=(150, 120, 60), width=3)
-    head = fill(art('sintel-hut.png'), x1 - x0 - 6, 170, (0.5, 0.40))
+    head = Image.new('RGB', (x1 - x0 - 6, 170), (64, 50, 24))   # 1.2.0: a plain gold header, no film picture
     hm = Image.new('L', head.size, 0)
     ImageDraw.Draw(hm).rounded_rectangle((0, 0, head.width - 1, head.height + 40), 25, fill=255)
     grad = Image.linear_gradient('L').resize(head.size).point(lambda v: int(255 - v * 0.75))
@@ -175,7 +175,6 @@ def comparison(out):
             'Lite is free on GitHub; Premium is sold on Patreon.')
     nf = g.font('medium', 22)
     d.text(((w - d.textlength(note, font=nf)) / 2, 858), note, font=nf, fill=g.MUTED)
-    credit(d, w, h, 'Premium artwork: ' + CREDIT_SINTEL)
     im.save(os.path.join(out, 'lite-vs-premium.png'), optimize=True)
 
 
