@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """V7 Player's Patreon page pictures: the page banner and the pictures of the 1.1.0 and 1.1.1 posts.
 
-Usage: make_patreon_page_graphics.py <art dir> <new output folder>
+Usage: make_patreon_page_graphics.py <art dir> <new output folder> [docs/screenshots/1.2.0: the 1.2.0 post too]
 
 <art dir>: build/marketing-motion/art (film stills from Sintel, Tears of Steel and Big Buck Bunny, Blender
 Foundation, CC BY 3.0; see motion-demo/README.md). The app's own screens come from docs/screenshots/1.0.0, only those
@@ -224,8 +224,8 @@ def github_banner(out, mark, mask, holiday):
     line_f = g.font('medium', 66)
     caps_f = g.font('semibold', 40)
     pill_f = g.font('semibold', 48)
-    kick = 'MEDIA PLAYER FOR JAILBROKEN PS4'
-    line = 'Stremio, IPTV, Jellyfin & Emby and your own files'
+    kick = 'STREMIO & IPTV PLAYER FOR JAILBROKEN PS4'
+    line = 'Your Stremio add-ons and IPTV channels, on your TV'
     caps = '4K HDR  ·  DOLBY & DTS  ·  TORRENTS  ·  OFFLINE DOWNLOADS'
     if holiday:
         pills = [('Lite: free', False), ('Premium: $4.99 through December 31', True)]
@@ -405,6 +405,25 @@ def post_111(out):
     im.save(os.path.join(out, 'patreon-post-1.1.1.png'), optimize=True)
 
 
+def post_120(out, screens):
+    """the 1.2.0 post: three real screens of the new interface, the middle one in front"""
+    im = dark_stage(1920, 1080)
+    left, right, front = (Image.open(os.path.join(screens, n + '.jpg')).convert('RGB') for n in ('livetv', 'sources', 'player'))
+    panel(im, left, [(40, 452), (800, 512), (800, 916), (40, 976)], 0.30)
+    panel(im, right, [(1120, 512), (1880, 452), (1880, 976), (1120, 916)], 0.30)
+    panel(im, front, [(500, 430), (1420, 430), (1420, 947), (500, 947)], 0.0)
+    d = ImageDraw.Draw(im)
+    w = im.width
+    tracked_centre(d, w, 64, 'V7 PLAYER LITE & PREMIUM', g.font('semibold', 30), g.GOLD[0], 10)
+    centred_text(im, d, 84, '1.2', g.font('display', 230), 'gold')
+    centred_text(im, d, 322, 'A completely new look for Stremio and IPTV', g.font('semibold', 50), g.TEXT)
+    pill_centre(d, w, 978, 'Free update · new interface, themes, faster starts, downloads from direct links', g.font('semibold', 27))
+    f = g.font('medium', 16)
+    t = 'Tears of Steel © Blender Foundation · mango.blender.org · CC BY 3.0'
+    d.text((w - 24 - d.textlength(t, font=f), 1080 - 30), t, font=f, fill=FAINT)
+    im.save(os.path.join(out, 'patreon-post-1.2.0.png'), optimize=True)
+
+
 def main():
     global ART
     ART, out = sys.argv[1], sys.argv[2]
@@ -415,6 +434,8 @@ def main():
     github_banner(out, mark, mask, False)
     post_110(out)
     post_111(out)
+    if len(sys.argv) > 3:
+        post_120(out, sys.argv[3])
     for n in sorted(os.listdir(out)):
         print(n)
 

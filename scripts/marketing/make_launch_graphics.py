@@ -119,10 +119,10 @@ def banner(out):
     im.save(os.path.join(out, 'banner.png'), optimize=True)
 
 
-LITE = ['Xtream Codes, M3U and Stalker / MAG', 'Jellyfin / Emby and Stremio add-ons', 'Live TV with programme guide',
-        'Movies, series and Continue Watching', 'Source recommendations for PS4', 'Torrents and offline downloads',
-        'Hardware H.264, HDR10 / HLG tone-mapped', 'Styled subtitles, surround mixed to stereo',
-        'Local Media from USB drives']
+LITE = ['Stremio: your add-ons and library', 'IPTV: Xtream Codes, M3U, Stalker / MAG', 'Live TV with programme guide',
+        'Movies, series and Continue Watching', 'Torrents and offline downloads', '4K, HDR10 / HLG and hardware H.264',
+        'Jellyfin / Emby, USB and network shares', 'Styled subtitles, surround mixed to stereo',
+        'Themes and seven languages']
 PREMIUM = ['Motion Smoothing  ·  50 / 60 FPS', 'Picture Restoration', 'Dialogue Enhancement', 'Night Mode']
 
 

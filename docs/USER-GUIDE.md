@@ -57,7 +57,7 @@ The application stores its data in `/data/PS4IPTV/`. Source details stay on the 
 | Live TV | ✓ | ✓ | ✓ | – | – |
 | Programme guide | short EPG | XMLTV (`url-tvg`) | short EPG | – | – |
 | Movies / Series | ✓ | – | ✓ (when the portal offers them) | ✓ | ✓ (HTTP(S) streams and torrents) |
-| Offline downloads | ✓ | – | – | – | ✓ (torrents) |
+| Offline downloads | ✓ | – | – | – | ✓ (direct links and torrents) |
 
 Multiple sources can be added; the source chip on Home switches between them, and each keeps its own favorites,
 history and progress. M3U / M3U8 entries are always treated as live channels. *Live TV › OPTIONS › My Playlists*
@@ -98,6 +98,11 @@ for PS4*, *Dolby Vision only* or *very high bitrate* are warnings only: every st
 them is a promise that a stream plays. The marks come from what the add-on says about a stream, which can be wrong.
 L2 / R2 show only 4K, 1080p or 720p-and-lower streams (All by default), and a download lets you pick its exact stream.
 Very large answers are kept up to 1000 streams per add-on and 3000 in all, a share of every resolution.
+
+**Downloads.** A film's *Download* button, or *Options* on an episode, lists the streams that can be saved: torrents
+and direct links (debrid add-ons, media servers, plain files). Adaptive streams (HLS, DASH) cannot be saved. The address
+of a direct link is never written to the console: when a download continues later, V7 asks the add-on for a new one. Some
+add-ons answer a stream that is not ready with a short notice video; V7 recognises it and does not keep it as the film.
 
 Torrents use V7 Player's own BitTorrent engine (libtorrent), so no paid service is needed; debrid add-ons work as
 well. A torrent starts playing long before it is complete, can be downloaded for offline viewing, and season packs

@@ -96,6 +96,7 @@ diagnostics-input/
 !/docs/screenshots/
 /docs/screenshots/*
 !/docs/screenshots/1.0.0/
+!/docs/screenshots/1.2.0/
 !/docs/ng25/
 /docs/ng25/*
 !/docs/ng25/BUILDING.md

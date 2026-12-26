@@ -4,9 +4,8 @@ The screenshots were taken on the developer's PS4 (base console, system software
 screenshot function, in V7 Player Premium 1.0.0. They were re-encoded from their pixels only, without the capture's
 metadata (scripts/marketing/import_console_screenshots.py).
 
-What was changed, and only this (scripts/marketing/redact_console_screenshots.py):
-- Posters belong to their owners, not to V7 Player. They are blurred until nothing of them can be recognised; so is
-  the paused film's picture in playback_options.jpg. V7 Player's own interface, texts and layout are as captured.
+Film and series artwork belongs to its owners, not to V7 Player, and is shown as the developer's own sources give it.
+- V7 Player's own interface, texts and layout are as captured.
 - source_types.jpg is a band of the Add Source screen, cropped by the developer.
 Titles of films and series are shown as the public catalogue (Cinemeta) gives them; they identify works and imply no
 affiliation with or endorsement by their owners.
@@ -17,7 +16,7 @@ Not used: captures of Live TV (commercial channels and a broadcast), a download 
 whose content could not be cleaned this way. No server address, account, password or other private detail appears in
 the published pictures.
 
-banner.png (remade for 1.1.1) comes from scripts/marketing/make_patreon_page_graphics.py: the V7 monogram of this
+banner.png (remade for 1.2.0) comes from scripts/marketing/make_patreon_page_graphics.py: the V7 monogram of this
 repository and Inter 4.1, no film pictures.
 lite-vs-premium.png and premium-*.png come from scripts/marketing/make_premium_graphics.py: the V7 icons
 of this repository, Inter 4.1 (SIL Open Font License, scripts/marketing/fonts/) and stills from two open films:

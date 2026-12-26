@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshots/1.0.0/banner.png" alt="V7 Player, media player for jailbroken PS4: Stremio, IPTV, Jellyfin and Emby and your own files; 4K HDR, Dolby and DTS, torrents, offline downloads. Lite is free; Premium adds 60 FPS Motion Smoothing" width="100%">
+  <img src="docs/screenshots/1.0.0/banner.png" alt="V7 Player, Stremio and IPTV player for jailbroken PS4: your Stremio add-ons and IPTV channels, on your TV; 4K HDR, Dolby and DTS, torrents, offline downloads. Lite is free; Premium adds 60 FPS Motion Smoothing" width="100%">
 </p>
 
 <p align="center">
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Xtream Codes · M3U / M3U8 · Stalker / MAG · Jellyfin / Emby · Stremio add-ons · Torrents · Live TV · Movies · Series · Local Media · Network Shares · Offline Downloads</strong>
+  <strong>Stremio add-ons · IPTV (Xtream Codes, M3U / M3U8, Stalker / MAG) · Live TV with guide · Movies · Series · Torrents · Offline Downloads · Jellyfin / Emby · USB and Network Shares</strong>
 </p>
 
 <h3 align="center">
@@ -20,89 +20,115 @@
 </h3>
 <p align="center">Premium Holiday Launch Price: <strong>$4.99 through December 31, 2026</strong> ($9.99 from January 1, 2027)</p>
 
-> **1.1.1: startup fix.** On consoles with any system software other than 13.02, and on every PS4 Pro, 1.1.0
-> went straight back to the PS4 Home screen at launch ("V7 Player could not start its video output"). 1.1.1 fixes
-> this for Lite and Premium; nothing else changes. If 1.1.0 did not open for you, install 1.1.1 over it.
-> [1.1.1 release notes](docs/releases/v1.1.1.md)
+<p align="center">
+  <img src="docs/screenshots/1.2.0/home.jpg" alt="V7 Player 1.2.0 Home on a PS4 with Continue Watching" width="100%">
+</p>
 
-## See it on your PS4
+## Stremio on your PS4
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/1.0.0/home.jpg" alt="V7 Player Home with Continue Watching"></td>
-    <td width="50%"><img src="docs/screenshots/1.0.0/stremio_catalog.jpg" alt="V7 Player Discover screen with a Stremio catalog"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Home</b>: Continue Watching</sub></td>
-    <td align="center"><sub><b>Discover</b>: your Stremio catalogs</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/1.0.0/movies.jpg" alt="Movies"></td>
-    <td width="50%"><img src="docs/screenshots/1.0.0/playback_options.jpg" alt="Playback options during a film"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Movies</b>: every source in one library</sub></td>
-    <td align="center"><sub><b>Playback options</b>: audio, subtitles, video</sub></td>
-  </tr>
-</table>
-
-<sub>Taken on a PS4 with V7 Player Premium 1.0.0. Posters and the paused film's picture belong to their owners and are
-blurred; nothing else was changed ([CREDITS.txt](docs/screenshots/1.0.0/CREDITS.txt)).</sub>
-
-## New in 1.1.0: 4K, HDR and cinema sound on your PS4
-
-V7 Player 1.1.0 brings a new video engine that sends the picture straight to the PS4's video output. It is the
-biggest update since launch, and every playback feature below is included in the free **Lite** edition as well as
-in **Premium**.
-
-- **Full-resolution 4K.** 4K UHD and cinema-scope 4K are decoded at full resolution and scaled once, cleanly, for
-  your screen, at the film's own frame rate (2160p24 and 50 fps 4K HLG verified on a PS4). 4K plays exactly as it was
-  made: Motion Smoothing and Picture Restoration are reserved for sources up to 1080p, so every 4K frame goes to
-  decoding and display.
-- **HDR, handled for you.** On an HDR10 TV, V7 switches the output to HDR10 by itself. On an SDR TV, HDR10 and HLG
-  are tone-mapped to SDR so highlights and shadows keep their detail. Display P3 colours are converted correctly,
-  and Dolby Vision-only streams are labelled in the source list before you press Play.
-- **Cinema sound on any TV or headset.** Dolby Digital, Dolby Digital Plus (including the 5.1 mix of Atmos
-  tracks), Dolby TrueHD, DTS and DTS-HD Master Audio are decoded and mixed down to clean stereo, in sync with the
-  picture. TrueHD 5.1 and Dolby Atmos test tracks passed on a PS4.
-- **Graphics checked on your console.** At the first start V7 tests the PS4's graphics processor itself and turns
-  on every feature that passes. No firmware lists, no manual setup. With Premium this unlocks **Motion Smoothing
-  for 1080p** and Picture Restoration up to 1080p on every console that passes the check.
-- **Stremio, the way you set it up.** Sources follow your Stremio account: your add-ons, in your order, with every
-  add-on's results. Up to 100 add-ons are asked, so titles that showed one or no source in 1.0.0 now show them
-  all. Pick a source once and V7 remembers it; the next episode continues with the same release. You stay signed
-  in, and your add-ons, library, progress and Stremio Premium catalog order sync at every start.
-- **Rock-solid playback.** A crash when resuming after a long pause is fixed, hardware decoding recovers on its
-  own, and your position is saved every 15 seconds. The new engine completed a 139-step console validation with
-  zero crashes.
-- **Also new:** SMB 2 / 3 network shares from your PC or NAS, a buffer bar, per-source audio and subtitle
-  languages, simpler settings, L1 / R1 navigation everywhere, and German, Spanish, French, Portuguese and Russian.
-
-[Full 1.1.0 release notes](docs/releases/v1.1.0.md) · [Install](#install) · [User guide](docs/USER-GUIDE.md)
+Scan a QR code with your phone and your Stremio account is on the TV: your add-ons in your order, your library, your
+catalogs and the place where you stopped.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/1.0.0/video_enhancement.jpg" alt="Video settings (Premium)"></td>
-    <td width="50%"><img src="docs/screenshots/1.0.0/appearance.jpg" alt="Appearance settings"></td>
+    <td width="50%"><img src="docs/screenshots/1.2.0/discover.jpg" alt="Discover with the catalogs of a Stremio account"></td>
+    <td width="50%"><img src="docs/screenshots/1.2.0/series.jpg" alt="A series page with seasons and episodes"></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Video settings</b> (Premium)</sub></td>
-    <td align="center"><sub><b>Appearance</b>: accent colours</sub></td>
+    <td align="center"><sub><b>Discover</b>: your catalogs, with artwork</sub></td>
+    <td align="center"><sub><b>Series</b>: seasons, episodes, your progress</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/1.2.0/film.jpg" alt="A film page with Play, Sources and Download"></td>
+    <td width="50%"><img src="docs/screenshots/1.2.0/sources.jpg" alt="Source list of a film with two add-ons"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Film page</b>: play, choose a source or download</sub></td>
+    <td align="center"><sub><b>Sources</b>: every stream of every add-on, explained</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/1.2.0/movies.jpg" alt="Movies in a grid"></td>
+    <td width="50%"><img src="docs/screenshots/1.2.0/player.jpg" alt="The player with its controls"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Movies</b>: your whole library in one grid</sub></td>
+    <td align="center"><sub><b>Player</b>: audio, subtitles and video one press away</sub></td>
   </tr>
 </table>
 
-## Watch your own media
+- **Every source of every add-on**, in your account's order. V7 shows the resolution, codec, sound, languages and size
+  each stream states, and marks the one recommended for PS4. You choose, and V7 remembers your choice.
+- **Library, favorites and Continue Watching** sync with your account at every start.
+- **Torrents** play through V7's own engine. Debrid works through your own add-ons.
+- **Offline downloads** of films and episodes, from direct links and torrents.
 
-Use the DualShock 4 to switch between live TV, films and series. Open the programme guide over a live channel,
-scan a QR code to connect Stremio, stream torrents from your add-ons or download episodes for offline viewing.
-V7 also plays local files, IPTV, Jellyfin and Emby libraries. You can adjust subtitle styling during playback.
+## IPTV and Live TV
+
+Sign in with Xtream Codes, add an M3U / M3U8 playlist, or connect a Stalker / MAG portal (experimental). Categories,
+channel logos and the programme guide load by themselves.
 
 <p align="center">
-  <img src="docs/screenshots/1.0.0/source_types.jpg" alt="The five source types in Add Source" width="100%">
+  <img src="docs/screenshots/1.2.0/channels.jpg" alt="Live TV page with categories, channels and programme details" width="100%">
 </p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/1.2.0/livetv.jpg" alt="A live channel playing with the channel list open"></td>
+    <td width="50%"><img src="docs/screenshots/1.2.0/livetv_guide.jpg" alt="The programme guide beside a live channel"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Channel list</b> over the running channel</sub></td>
+    <td align="center"><sub><b>Programme guide</b>: now and next</sub></td>
+  </tr>
+</table>
+
+- **Zap without leaving the picture:** the channel list opens on the left, the guide on the right.
+- **Movies and series** of your Xtream service, with details, episodes and downloads.
+- **Several sources** side by side: switch between Stremio and your IPTV services from the menu.
 
 > V7 Player is a player only. It provides no channels, subscriptions, add-ons, playlists, accounts or content, and is
 > not affiliated with any provider. You add your own lawful sources.
+
+## New in 1.2.0
+
+- **A completely new interface.** Every page is redrawn, with a side menu, large artwork and nothing cut off.
+- **Themes.** V7's own look, Pure Black, Cover Light, Midnight, Aurora, Ember and more, each with its own colours.
+- **Films open sooner.** V7 reads add-on films itself, asks only for the parts it needs, and waits less on slow lines.
+- **Downloads from direct links**, not only from torrents.
+- **Every Stremio favorite is shown**, and a cover whose server cannot be reached is replaced by Stremio's own poster.
+- **Steadier films.** Films keep an even rhythm on the screen. In Premium, Motion Smoothing uses its better motion
+  engine for 1080p films wherever the console has room for it.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/1.2.0/themes.jpg" alt="The Themes page with Aurora selected"></td>
+    <td width="50%"><img src="docs/screenshots/1.2.0/add_source.jpg" alt="Add Source with Stremio, Xtream Codes, M3U, Stalker and Jellyfin"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Themes</b></sub></td>
+    <td align="center"><sub><b>Add Source</b></sub></td>
+  </tr>
+</table>
+
+[1.2.0 release notes](docs/releases/v1.2.0.md) · [Install](#install) · [User guide](docs/USER-GUIDE.md)
+
+If [Releases](../../releases/latest) still shows 1.1.1, the 1.2.0 package follows shortly. **Did 1.1.0 close right
+after starting?** That was fixed in 1.1.1, and 1.2.0 includes the fix.
+
+## Picture and sound
+
+- **4K UHD** decoded at full resolution and scaled once for your screen, at the film's own frame rate. Heavy 4K HEVC
+  films may drop frames, because the PS4's processor decodes them; a 1080p source is the smoothest choice.
+- **HDR:** HDR10 output switches on by itself on an HDR10 TV. On an SDR TV, HDR10 and HLG are tone-mapped.
+- **Cinema sound:** Dolby Digital, Dolby Digital Plus, Dolby TrueHD, DTS and DTS-HD Master Audio, mixed to clean stereo.
+- **Formats:** H.264 in hardware; HEVC (including 10-bit), VP9 and MPEG-2 in software. Styled subtitles.
+- **Your own files** from USB drives, SMB network shares, Jellyfin and Emby.
+- **Seven languages:** English, Turkish, German, Spanish, French, Portuguese and Russian.
+
+<sub>Home, Discover, Series, Movies, Themes and Add Source were captured on a PS4 with V7 Player Premium 1.2.0; film and
+series artwork belongs to its owners. Film page, Sources, Player and the Live TV pictures show the same interface drawn on a PC, with
+invented channels and add-ons and the open film Tears of Steel (© Blender Foundation, CC BY 3.0).
+[CREDITS.txt](docs/screenshots/1.2.0/CREDITS.txt)</sub>
 
 ## Lite and Premium
 
@@ -150,13 +176,13 @@ the same frames on its graphics processor. Details: [CREDITS.txt](docs/screensho
 **Requirements:** a PS4, PS4 Slim or PS4 Pro that can install homebrew packages (for example with GoldHEN), and a
 USB drive formatted exFAT or FAT32.
 
-1. Download `V7-Player-Lite-1.1.1.pkg` from [Releases](../../releases/latest) (checksums in `SHA256SUMS`).
+1. Download `V7-Player-Lite-1.2.0.pkg` from [Releases](../../releases/latest) (checksums in `SHA256SUMS`).
 2. Copy it to the USB drive and install it with your package installer.
 3. Start **V7 Player Lite** and choose **Add Source**, or **Local Media**.
 
-**Updating:** install 1.1.1 over V7 Player 1.1.0, 1.0.0, v0.5.0 or V7 IPTV v0.4.0. Your sources, accounts, settings,
+**Updating:** install 1.2.0 over any earlier version. Your sources, accounts, settings,
 favorites, history, Continue Watching and downloads are kept. Premium installs the same way as a separate app, and
-Premium 1.1.1 installs over Premium 1.1.0 or 1.0.0. Both editions share `/data/PS4IPTV/`; if you use both, update both.
+Premium 1.2.0 installs over any earlier Premium. Both editions share `/data/PS4IPTV/`; if you use both, update both.
 
 **Good to know**
 
@@ -169,7 +195,7 @@ Premium 1.1.1 installs over Premium 1.1.0 or 1.0.0. Both editions share `/data/P
 ## More
 
 - [User guide](docs/USER-GUIDE.md): sources, Stremio and torrents, controls, every known limitation
-- Release notes: [1.1.1](docs/releases/v1.1.1.md) (startup fix) and [1.1.0](docs/releases/v1.1.0.md) (what's new, test results and details)
+- Release notes: [1.2.0](docs/releases/v1.2.0.md) (what's new, test results), [1.1.1](docs/releases/v1.1.1.md) and [1.1.0](docs/releases/v1.1.0.md)
 - **Bugs:** use the [issue form](../../issues/new/choose) and attach *Settings › Advanced › Export diagnostics*
   (passwords and addresses removed). Never post passwords, MAC addresses or playlist links.
 - **Security problems:** [SECURITY.md](SECURITY.md). **Premium purchases:** Patreon messages.
@@ -177,8 +203,9 @@ Premium 1.1.1 installs over Premium 1.1.0 or 1.0.0. Both editions share `/data/P
 ## License
 
 Lite and Premium are free software under the GNU GPL version 3 ([LICENSE](LICENSE); third-party credits in
-[NOTICE](NOTICE)). [Project code at v1.1.1](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/tree/v1.1.1).
-The complete source bundle with third-party dependencies is provided on the release page. See
+[NOTICE](NOTICE)). The code in this repository is that of
+[1.1.1](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/tree/v1.1.1); the source code of 1.2.0
+follows separately. See
 [building](docs/ng25/BUILDING.md), [library security fixes](docs/release-1.0.0/DEPENDENCY-SECURITY.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
