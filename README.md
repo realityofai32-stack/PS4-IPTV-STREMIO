@@ -120,8 +120,7 @@ channel logos and the programme guide load by themselves.
 
 [1.2.0 release notes](docs/releases/v1.2.0.md) · [Install](#install) · [User guide](docs/USER-GUIDE.md)
 
-If [Releases](../../releases/latest) still shows 1.1.1, the 1.2.0 package follows shortly. **Did 1.1.0 close right
-after starting?** That was fixed in 1.1.1, and 1.2.0 includes the fix.
+**Did 1.1.0 close right after starting?** That was fixed in 1.1.1, and 1.2.0 includes the fix.
 
 ## Picture and sound
 
