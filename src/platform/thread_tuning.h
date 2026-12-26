@@ -47,8 +47,16 @@ namespace threads {
 
         bool raised() const { return old >= 0; }
 
+        // UI4: at its own priority for a while (work between the waits), and back. Both change something only when needed
+        void rest();
+
+        void resume();
+
     private:
         int old = -1;   // the priority to go back to (-1: nothing was changed)
+        bool resting = false;
+
+        static void change(int priority);
     };
 }
 

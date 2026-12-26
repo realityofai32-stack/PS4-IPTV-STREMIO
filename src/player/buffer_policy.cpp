@@ -78,6 +78,14 @@ namespace bufferpolicy {
         return p == StabilityPreset::Fast ? 1 : p == StabilityPreset::MaxStability ? 8 : 3;
     }
 
+    double openingWait(StabilityPreset p, double ratio) {
+        const double base = presetWait(Kind::Vod, p);
+        if (p == StabilityPreset::MaxStability) {
+            return ratio >= 3 ? 2 : ratio >= 2 ? 3 : ratio >= 1.4 ? 5 : base;
+        }
+        return std::min(base, ratio >= 2 ? 1.0 : ratio >= 1.4 ? 2.0 : base);
+    }
+
     long long presetMaxBytes(Kind k, StabilityPreset p) {
         if (k == Kind::Local) {
             return 32LL << 20;   // LOCAL_MAX_BYTES
@@ -253,9 +261,26 @@ namespace bufferpolicy {
                 readaheadNow = base;
                 d.readaheadChanged = true;
             }
-            if (calm && waitNow != baseWait && !paused) {
+            if (calm && waitNow != baseWait && !paused && !opens) {
                 waitNow = baseWait;
                 repeated = 0;
+                d.waitChanged = true;
+            }
+        }
+        // UI8A: the opening
+        if (k == Kind::Vod && opens) {
+            double want = waitNow;
+            if (s.started && !s.cachePaused) {
+                opens = false;      // it moves
+                if (waitCount == 0) {
+                    want = baseWait;
+                }
+            } else if (waitCount == 0) {
+                const double film = std::max(media, s.averageBits);
+                want = std::min(waitNow, openingWait(preset, film > 0 ? s.sourceBits / film : 0));
+            }
+            if (want != waitNow) {
+                waitNow = want;
                 d.waitChanged = true;
             }
         }

@@ -79,6 +79,14 @@ namespace autonext {
     // when it is in memory, else nullptr.
     int nextIndex(const std::vector<screens::VodItem> &queue, int index, const iptv::SeriesInfo *info, bool offline);
 
+    // a cover's shape (clearly taller than wide): the card then stands beside it instead of cutting it
+    bool upright(int width, int height);
+
+    // the pictures the card may show for `next`, best first: the episode's own, the series' landscape picture (its details'
+    // or seriesArt: what the app learned from them before), the cover. Without repeats; empty: the card shows the number
+    std::vector<std::string> cardPictures(const screens::VodItem &next, const iptv::SeriesInfo *info,
+                                          const std::string &seriesArt);
+
     // ---------------------------------------------------------------- Continue Watching completion (45 s)
 
     class CompletionLatch {

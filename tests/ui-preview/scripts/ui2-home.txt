@@ -1,0 +1,27 @@
+# Home: accordion, rows, removal, menu
+wait 5
+shot home
+press right
+wait 0.08
+shot home-moving
+wait 1.5
+shot home-second
+press right 3
+wait 1.5
+shot home-fifth
+press down
+wait 1
+shot home-recent
+press right 4
+wait 1
+press down
+wait 1
+shot home-favorites
+press o
+wait 1
+press left
+wait 1
+shot home-menu
+press o
+wait 0.6
+quit

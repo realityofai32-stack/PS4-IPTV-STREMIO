@@ -82,8 +82,8 @@ build app_tests \
     "$h/test_layout.cpp" "$h/test_image_fit.cpp" "$h/test_clock.cpp" "$h/test_autonext.cpp" \
     "$h/test_https.cpp" "$h/test_keyboard.cpp" "$h/test_stalker.cpp" "$h/test_localmedia.cpp" \
     "$h/test_subtitles.cpp" "$h/test_http_policy.cpp" "$h/test_hints.cpp" "$h/test_continue.cpp" "$h/test_playback_progress.cpp" \
-    "$h/test_hero_art.cpp" "$h/test_ux_pass.cpp" "$h/test_grid_binding.cpp" "$h/test_home_rails.cpp" \
-    "$h/test_enhance.cpp" "$h/test_session.cpp" "$h/test_console_journal.cpp" "$h/test_request_failure.cpp" "$h/test_startup.cpp" "$h/test_epg.cpp" "$h/test_live_nav.cpp" "$h/test_xmltv.cpp" "$h/test_user_playlists.cpp" "$h/test_mediabrowser.cpp" "$h/test_stremio.cpp" "$h/test_user_groups.cpp" "$h/test_brand.cpp" "$h/test_data_recovery.cpp" "$h/test_data_v100.cpp" "$h/test_native.cpp" "$s/native/first_start.cpp" "$h/test_privacy.cpp" "$h/test_external_subtitles.cpp" "$h/test_mkv_subscan.cpp" "$h/test_subtitle_check.cpp" "$h/test_edition.cpp" "$h/test_subtitle_layers.cpp" "$h/test_stream_quality.cpp" "$h/test_addons.cpp" "$h/test_hwdec.cpp" "$h/test_discovery.cpp" "$h/test_sources.cpp" "$h/test_validation_report.cpp" "$h/test_diag_retention.cpp" "$h/test_crash_guard.cpp" "$h/test_report_store.cpp" "$h/test_capture.cpp" "$h/test_colour_plan.cpp" "$h/test_colour_map.cpp" "$h/test_mpv_messages.cpp" "$h/test_ng21.cpp" "$h/test_torrent.cpp" "$h/test_ng27.cpp" "$h/test_stremio_account.cpp" "$h/test_stremio_catalog_order.cpp" "$h/test_stremio_watched.cpp" "$h/test_ng28fix1.cpp" "$h/test_gpu_gate.cpp" "$h/test_system_ui.cpp" "$h/test_adult_categories.cpp" "$h/test_source_filter.cpp" "$h/test_buffering.cpp" "$h/test_smb.cpp" "$h/test_startup_report.cpp" "$h/test_audio_walk.cpp" "$h/test_tp_limiter.cpp" "$h/test_next4.cpp" "$h/test_audio_lifecycle.cpp" "$h/test_tp_output.cpp" \
+    "$h/test_ux_pass.cpp" "$h/test_ahead.cpp" "$h/test_favorite_titles.cpp" "$h/test_link_desk.cpp" "$h/test_grid_binding.cpp" "$h/test_home_rails.cpp" \
+    "$h/test_enhance.cpp" "$h/test_session.cpp" "$h/test_repeats.cpp" "$h/test_console_journal.cpp" "$h/test_request_failure.cpp" "$h/test_startup.cpp" "$h/test_epg.cpp" "$h/test_live_nav.cpp" "$h/test_xmltv.cpp" "$h/test_user_playlists.cpp" "$h/test_mediabrowser.cpp" "$h/test_stremio.cpp" "$h/test_user_groups.cpp" "$h/test_brand.cpp" "$h/test_data_recovery.cpp" "$h/test_data_v100.cpp" "$h/test_native.cpp" "$s/native/first_start.cpp" "$h/test_privacy.cpp" "$h/test_external_subtitles.cpp" "$h/test_mkv_subscan.cpp" "$h/test_subtitle_check.cpp" "$h/test_edition.cpp" "$h/test_subtitle_layers.cpp" "$h/test_stream_quality.cpp" "$h/test_addons.cpp" "$h/test_hwdec.cpp" "$h/test_discovery.cpp" "$h/test_sources.cpp" "$h/test_validation_report.cpp" "$h/test_diag_retention.cpp" "$h/test_crash_guard.cpp" "$h/test_report_store.cpp" "$h/test_capture.cpp" "$h/test_colour_plan.cpp" "$h/test_colour_map.cpp" "$h/test_mpv_messages.cpp" "$h/test_ng21.cpp" "$h/test_torrent.cpp" "$h/test_ng27.cpp" "$h/test_stremio_account.cpp" "$h/test_stremio_catalog_order.cpp" "$h/test_stremio_watched.cpp" "$h/test_ng28fix1.cpp" "$h/test_gpu_gate.cpp" "$h/test_system_ui.cpp" "$h/test_adult_categories.cpp" "$h/test_source_filter.cpp" "$h/test_buffering.cpp" "$h/test_smb.cpp" "$h/test_startup_report.cpp" "$h/test_audio_walk.cpp" "$h/test_tp_limiter.cpp" "$h/test_next4.cpp" "$h/test_audio_lifecycle.cpp" "$h/test_tp_output.cpp" "$h/test_ui2.cpp" "$h/test_ground.cpp" "$h/test_tones.cpp" "$s/ui2/ground.cpp" "$h/test_connection.cpp" "$h/test_film_table.cpp" "$h/test_film_stream.cpp" "$s/network/film_layout.cpp" "$s/player/bench/film_table.cpp" \
     "$h/stb_impl.cpp" \
     "$s/core/utf8.cpp" "$s/core/json.cpp" "$s/core/url.cpp" "$s/iptv/xtream.cpp" "$s/iptv/catalog.cpp" \
     "$s/iptv/m3u.cpp" \
@@ -100,14 +100,14 @@ build app_tests \
     "$s/downloads/download_manager.cpp" "$s/app/offline.cpp" "$s/app/auto_next.cpp" \
     "$s/player/protocols.cpp" "$s/platform/keyboard_logic.cpp" "$s/core/hash.cpp" "$s/iptv/stalker.cpp" \
     "$s/media/local_media.cpp" "$s/player/subtitle_font.cpp" "$s/player/subtitle_font_cache.cpp" "$s/player/mpv_log_filter.cpp" "$s/network/http_policy.cpp" \
-    "$s/platform/input_actions.cpp" "$s/images/hero_art.cpp" "$s/images/ambient.cpp" "$s/app/source_info.cpp" "$s/app/source_filter.cpp" "$s/app/source_switch.cpp" "$s/ui/choice_model.cpp" "$s/app/home_cards.cpp" \
+    "$s/platform/input_actions.cpp" "$s/app/source_info.cpp" "$s/ui2/source_line.cpp" "$s/ui2/raster.cpp" "$s/ui2/receive_buffer.cpp" "$s/app/source_filter.cpp" "$s/app/source_switch.cpp" "$s/ui/choice_model.cpp" "$s/app/home_cards.cpp" \
     "$s/platform/startup_state.cpp" "$s/platform/system_info.cpp" "$s/platform/platform_caps.cpp" "$s/iptv/epg.cpp" "$s/app/live_nav.cpp" \
     "$s/iptv/xmltv.cpp" "$s/media/user_playlists.cpp" "$s/iptv/mediabrowser.cpp" "$s/iptv/stremio.cpp" "$s/iptv/stream_facts.cpp" "$s/app/user_groups.cpp" "$s/ui/brand_art.cpp" \
     "$s/player/subtitle_text.cpp" "$s/player/subtitle_files.cpp" "$s/player/external_subtitles.cpp" "$s/media/mkv_subscan.cpp" "$s/player/subtitle_check.cpp" "$s/app/edition.cpp" "$s/player/subtitle_layers.cpp" "$s/iptv/stream_quality.cpp" \
     "$s/torrent/magnet.cpp" "$s/torrent/file_pick.cpp" "$s/torrent/stream_plan.cpp" "$s/torrent/cache.cpp" \
     "$s/iptv/stremio_api.cpp" "$s/iptv/stremio_watched.cpp" "$s/app/stremio_hub.cpp" "$s/iptv/stremio_catalog_order.cpp" "$s/ui/qr_code.cpp" "$repo/third_party/qrcodegen/qrcodegen.cpp" \
     "$s/iptv/archive_org.cpp" "$s/iptv/episode_query.cpp" "$s/app/stream_choice.cpp" "$s/app/stremio_sync_policy.cpp" "$s/platform/audio_probe.cpp" "$s/player/tp_output.cpp" "$s/app/language_evidence.cpp" "$s/storage/stream_prefs.cpp" \
-    "$s/player/enhance/image.cpp" "$s/player/enhance/restoration.cpp" "$s/player/enhance/motion.cpp" "$s/player/enhance/selection.cpp" "$s/player/enhance/pipeline.cpp" "$s/player/enhance/session.cpp" "$s/player/enhance/capture.cpp" "$s/player/enhance/task_pool.cpp" "$s/platform/thread_tuning.cpp" "$s/platform/thread_id.cpp" "$s/platform/termination.cpp" "$s/platform/diag_retention.cpp" "$s/app/crash_guard.cpp" \
+    "$s/player/enhance/image.cpp" "$s/player/enhance/restoration.cpp" "$s/player/enhance/motion.cpp" "$s/player/enhance/selection.cpp" "$s/player/enhance/pipeline.cpp" "$s/player/enhance/session.cpp" "$s/player/enhance/repeats.cpp" "$s/player/enhance/capture.cpp" "$s/player/enhance/task_pool.cpp" "$s/platform/thread_tuning.cpp" "$s/platform/thread_id.cpp" "$s/platform/termination.cpp" "$s/platform/diag_retention.cpp" "$s/app/crash_guard.cpp" \
     "$s/app/discovery.cpp" "$s/player/hwdec/hwdec_core.cpp" "$s/player/hwdec/depth.cpp" "$s/app/console_test.cpp" "$s/app/validation_report.cpp" "$s/app/startup_report.cpp" "$s/app/report_store.cpp" "$s/platform/durable_file.cpp" "$s/player/hwdec/broker.cpp" "$s/player/hwdec/ffmpeg_bridge.cpp" \
     "$s/player/colour/colour_gpu.cpp" "$s/player/colour/colour_bridge.cpp" "$s/player/gpu/device_ps4.cpp" "$s/player/gpu/gpu_gate.cpp" \
     "$repo"/third_party/libwebp/src/*/*.c
@@ -140,4 +140,9 @@ rc=0
 "$out/host_tests" || rc=1
 if (( sync_core )); then "$out/sync_tests" || rc=1; fi
 if (( rc != 0 )); then echo "host tests failed" >&2; fi
+# the tests' scratch (hundreds of MB): kept after a failure for inspection, otherwise removed (docs/STORAGE-POLICY.md
+# §8); PS4IPTV_KEEP_TEST_TMP=1 keeps it
+if (( rc == 0 )) && [[ "${PS4IPTV_KEEP_TEST_TMP:-0}" != 1 && "$PS4IPTV_TEST_TMP" == "$out/tmp" ]]; then
+    rm -rf -- "$PS4IPTV_TEST_TMP"
+fi
 exit $rc

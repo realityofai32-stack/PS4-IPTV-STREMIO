@@ -16,7 +16,7 @@ namespace dl {
         const char *STATE_KEYS[] = {"queued", "downloading", "paused", "completed", "failed", "waiting", "cancelled"};
         const char *PROBLEM_KEYS[] = {"", "network", "http_auth", "http_forbidden", "http_not_found", "http_server",
                                       "no_space", "storage", "file_too_large", "size_mismatch", "restart_needed",
-                                      "profile_missing", "file_missing", "no_peers", "torrent_invalid"};
+                                      "profile_missing", "file_missing", "no_peers", "torrent_invalid", "not_a_film"};
 
         bool parseInt64(const std::string &s, size_t &pos, int64_t &out) {
             size_t start = pos;
@@ -200,10 +200,13 @@ namespace dl {
                 o.set("torrent", json::Value::makeString(it.torrent));
                 o.set("torrentFile", json::Value::makeInt(it.torrentFile));
                 o.set("torrentName", json::Value::makeString(it.torrentName));
-                if (!it.sourceLabel.empty() || !it.sourceDetail.empty()) {
-                    o.set("sourceLabel", json::Value::makeString(it.sourceLabel));
-                    o.set("sourceDetail", json::Value::makeString(it.sourceDetail));
-                }
+            }
+            if (it.isLink()) {
+                o.set("link", json::Value::makeString(it.link));
+            }
+            if (it.fromAddon() && (!it.sourceLabel.empty() || !it.sourceDetail.empty())) {
+                o.set("sourceLabel", json::Value::makeString(it.sourceLabel));
+                o.set("sourceDetail", json::Value::makeString(it.sourceDetail));
             }
             list.push(std::move(o));
         }
@@ -286,6 +289,7 @@ namespace dl {
             }
             it.torrentFile = (int) std::max<int64_t>(-1, std::min<int64_t>(o["torrentFile"].asInt(-1), 100000));
             it.torrentName = o["torrentName"].asString().substr(0, 500);
+            it.link = o["link"].asString().substr(0, 80);
             it.sourceLabel = o["sourceLabel"].asString().substr(0, 300);
             it.sourceDetail = o["sourceDetail"].asString().substr(0, 300);
             if (it.state == State::Cancelled) {
@@ -420,6 +424,15 @@ namespace dl {
         p.action = Plan::Action::Write;
         p.writeOffset = 0;
         return p;
+    }
+
+    bool tooSmallForAFilm(int64_t bytes, double durationHint) {
+        return bytes >= 0 && bytes < NOT_A_FILM_BYTES && !(durationHint > 0 && durationHint < 600);
+    }
+
+    bool startsAsText(const std::string &head) {
+        const size_t at = head.find_first_not_of(" \t\r\n\xEF\xBB\xBF");
+        return at == std::string::npos || head[at] == '<' || head[at] == '{' || head.compare(at, 7, "#EXTM3U") == 0;
     }
 
     // ------------------------------------------------------------------ retry policy

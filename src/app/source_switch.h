@@ -39,10 +39,6 @@ namespace sourceswitch {
     // the index of the active source in `list` (0 when none is active)
     int activeIndex(const std::vector<Entry> &list);
 
-    // up to two letters for the source's round mark: "Ev" -> "E", "Açık Filmler" -> "AF", "my-iptv 2" -> "MI";
-    // the first letter or digit of the first two words, upper case (i and ı -> I, ş -> Ş); "?" for a name without any
-    std::string initials(const std::string &name);
-
     // the name in the navigation: at most maxChars characters, else cut with "…" (whole UTF-8 characters)
     std::string shortName(const std::string &name, size_t maxChars);
 

@@ -461,6 +461,7 @@ namespace stremio {
         }
         const json::Value &m = root["meta"];
         out.streamId = m["id"].asString();
+        out.name = m["name"].asString();
         out.plot = m["description"].asString();
         out.genre = text(m["genres"], 4);
         out.director = text(m["director"], 2);

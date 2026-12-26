@@ -1,0 +1,18 @@
+# a connection slower than the film (PREVIEW_VIDEO_KBITS): the glass fills, nothing is opened again, the film goes on
+wait 6
+press x
+wait 2
+shot opening
+wait 12
+shot a
+wait 6
+shot b
+wait 8
+shot c
+wait 8
+shot d
+wait 8
+shot e
+wait 14
+shot f
+quit

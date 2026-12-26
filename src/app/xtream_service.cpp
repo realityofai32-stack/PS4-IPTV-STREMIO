@@ -26,7 +26,7 @@ CancelToken XtreamService::authenticate(const Profile &profile, AuthCallback cal
         http::Request req;
         req.url = xtream::apiUrl(p);
         req.cancel = token.shared();
-        req.totalTimeoutMs = 20000;
+        req.totalTimeoutMs = 45000;
         req.maxBytes = 512 * 1024;
         http::Response resp = http::get(req);
         if (resp.error != http::Error::None) {
@@ -295,7 +295,7 @@ namespace {
             http::Request req;
             req.cancel = token.shared();
             req.maxBytes = 4u * 1024 * 1024;
-            req.totalTimeoutMs = 30000;
+            req.totalTimeoutMs = 60000;
             req.url = xtream::apiUrl(p, action, std::string(param) + "=" + url::encode(id));
             http::Response r = http::get(req);
             if (!r.ok()) {
@@ -345,7 +345,7 @@ CancelToken XtreamService::loadShortEpg(const Profile &profile, const std::strin
         http::Request req;
         req.cancel = token.shared();
         req.maxBytes = 256u * 1024;     // a few entries: a few kilobytes
-        req.totalTimeoutMs = 15000;
+        req.totalTimeoutMs = 30000;
         req.url = xtream::apiUrl(p, "get_short_epg", "stream_id=" + url::encode(streamId) + "&limit="
                                                      + std::to_string(epg::REQUEST_LIMIT));
         http::Response r = http::get(req);

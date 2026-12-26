@@ -17,7 +17,9 @@
 #define PS4IPTV_PLAYER_ENHANCE_SESSION_H
 
 #include <condition_variable>
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <limits>
 #include <deque>
 #include <memory>
@@ -27,6 +29,7 @@
 
 #include "pipeline.h"
 #include "pull_clock.h"
+#include "repeats.h"
 #include "select_budget.h"
 #include "task_pool.h"
 #include "v7video_bridge.h"
@@ -59,9 +62,19 @@ namespace enhance {
 
     inline bool fix5Lookahead() { return fix5LookaheadFlag().load(); }
 
-    // the room of a film's queue (groups, the held source included) after its first pictures
-    inline int filmRoom(int threads, bool restoring) {
-        return threads + (restoring && !fix5Lookahead() ? FILM_RESTORE_ROOM_EXTRA : FILM_ROOM_EXTRA);
+    // UI6: the room in time, not in groups. The UI5A console run (film-24, 1080p24 -> 60): the graphics processor 49 %
+    // and the workers 14 % busy, a pair p50 66 ms, but its worst 310-406 ms (hard scenes; with either engine), and the 7
+    // groups are 292 ms: 21 pictures missed, all in such moments. Half a second holds every pair measured there. Only
+    // after the first pictures (a start and a seek wait as before), only for sources of film rates up to 1080p.
+    constexpr double FILM_ROOM_SECONDS = 0.5;
+    constexpr int FILM_ROOM_MOST = 18;
+
+    // the room of a film's queue (groups, the held source included) after its first pictures; fps: the source's pictures
+    // a second on the screen (0: not known)
+    inline int filmRoom(int threads, bool restoring, double fps) {
+        const int groups = threads + (restoring && !fix5Lookahead() ? FILM_RESTORE_ROOM_EXTRA : FILM_ROOM_EXTRA);
+        if (fix5Lookahead() || !(fps > 0)) return groups;
+        return std::max(groups, std::min(FILM_ROOM_MOST, (int) std::ceil(FILM_ROOM_SECONDS * fps) + 1));
     }
 
     // Makes everything that lives as long as the app (the pool's threads, the shared work memory). Called before the
@@ -117,6 +130,9 @@ namespace enhance {
 
         // mpv's thread only
         Cadence cadence;
+        Repeats repeats;                       // UI7: film in a faster stream (repeats.h)
+        std::shared_ptr<Picture> compared;     // ... the last source picture that was not left out
+        double filmFps = 0;                    // ... logged at each change
         bool restoreSpeedLimited = false;      // §12: restoration paused by the speed (logged at each change)
         int autoRestore = -1;                  // NATIVE5: Auto's last state, logged at each change (-1: none yet)
         bool motionYielding = false;           // NATIVE5-FIX3: 4K's smoothing gave way (logged at each change)
@@ -180,7 +196,8 @@ namespace enhance {
 
         bool takeReport(const Item &item);
 
-        void countOutput(double time, bool generated, bool fullQuality, bool elsewhere, bool substitute, bool sceneCut);
+        void countOutput(double time, bool generated, bool fullQuality, bool elsewhere, bool substitute, bool sceneCut,
+                         bool tooDifferent);
 
         static void *feed(void *self);
 

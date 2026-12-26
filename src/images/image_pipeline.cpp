@@ -75,4 +75,67 @@ namespace images {
         out.detail = failure;
         return out;
     }
+
+    LoadOutcome loadImage(const std::string &url, const Second &second, const std::function<bool()> &good, DiskCache &disk,
+                          const Fetcher &fetch, int64_t now, const std::vector<Box> &boxes, int maxDimension) {
+        const auto instead = [&](const std::string &other) {
+            LoadOutcome o = loadImage(other, disk, fetch, now, boxes, maxDimension);
+            o.standIn = o.result == Scheduler::Result::Ok;
+            return o;
+        };
+        std::string stored;
+        const int has = disk.has(url, now);
+        if (has != 1 && !good() && (has == 0 || disk.get(url, now, stored) != DiskCache::Lookup::Fresh)) {
+            const std::string other = second();
+            if (!other.empty() && disk.get(other, now, stored) == DiskCache::Lookup::Fresh) {
+                LoadOutcome o = instead(other);
+                if (o.standIn) {
+                    return o;
+                }
+            }
+        }
+        LoadOutcome out = loadImage(url, disk, fetch, now, boxes, maxDimension);
+        const std::string other = out.result == Scheduler::Result::Ok ? std::string() : second();
+        if (other.empty()) {
+            return out;
+        }
+        LoadOutcome o = instead(other);
+        if (o.standIn) {
+            o.detail += " (the title's own cover: " + out.detail + ")";
+            return o;
+        }
+        if (o.result == Scheduler::Result::RetryLater) {
+            out.result = o.result;
+        }
+        out.detail += "; the second address: " + o.detail;
+        return out;
+    }
+
+    AheadOutcome loadAhead(const std::string &url, const Second &second, DiskCache &disk, const Fetcher &fetch, int64_t now) {
+        AheadOutcome out = loadAhead(url, disk, fetch, now);
+        const std::string other = out.there || out.stored ? std::string() : second();
+        return other.empty() ? out : loadAhead(other, disk, fetch, now);
+    }
+
+    AheadOutcome loadAhead(const std::string &url, DiskCache &disk, const Fetcher &fetch, int64_t now) {
+        AheadOutcome out;
+        std::string cached;
+        if (disk.get(url, now, cached) == DiskCache::Lookup::Fresh) {
+            out.there = true;
+            return out;
+        }
+        const FetchResponse r = fetch(url);
+        out.network = r.networkError || r.status >= 500 || r.status == 429;
+        if (r.networkError || r.status != 200) {
+            out.detail = r.networkError ? r.detail : "HTTP " + std::to_string(r.status);
+            return out;
+        }
+        out.took = r.body.size();
+        if (!acceptableContentType(r.contentType) || !decodable(sniff(r.body))) {
+            out.detail = "not an image";
+            return out;
+        }
+        out.stored = disk.put(url, r.body, now, &out.detail);
+        return out;
+    }
 }

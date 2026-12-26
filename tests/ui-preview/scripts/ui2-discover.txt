@@ -1,0 +1,22 @@
+# Discover: title, shelves, movement
+wait 5
+press r1
+wait 3
+shot discover
+press right 6
+wait 2
+shot discover-right
+press down
+wait 2
+shot discover-second
+press down 2
+wait 0.1
+shot discover-moving
+wait 1.5
+shot discover-lower
+press left 8
+wait 0.4
+press left
+wait 0.8
+shot discover-menu
+quit

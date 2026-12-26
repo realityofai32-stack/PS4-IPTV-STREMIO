@@ -184,18 +184,6 @@ TEST(source_switch_choose_stays_switches_or_finds_the_source_gone) {
     CHECK(sourceswitch::choose(list, "a", "deleted") == sourceswitch::Action::Gone);
 }
 
-TEST(source_switch_initials) {
-    CHECK_EQ(sourceswitch::initials("Ev"), std::string("E"));
-    CHECK_EQ(sourceswitch::initials("Açık Filmler"), std::string("AF"));
-    CHECK_EQ(sourceswitch::initials("my-iptv 2"), std::string("MI"));
-    CHECK_EQ(sourceswitch::initials("  şehir  ışık  tv "), std::string("\xC5\x9EI"));   // ŞI
-    CHECK_EQ(sourceswitch::initials("ğece çizgi"), std::string("\xC4\x9E\xC3\x87"));   // ĞÇ
-    CHECK_EQ(sourceswitch::initials("4K Filmler"), std::string("4F"));
-    CHECK_EQ(sourceswitch::initials("Медиа сервер"), std::string("\xD0\x9C\xD0\xA1"));   // МС
-    CHECK_EQ(sourceswitch::initials("★ ★"), std::string("?"));
-    CHECK_EQ(sourceswitch::initials(""), std::string("?"));
-}
-
 TEST(source_switch_short_name_cuts_whole_characters) {
     CHECK_EQ(sourceswitch::shortName("Ev", 14), std::string("Ev"));
     CHECK_EQ(sourceswitch::shortName("Çok uzun bir kaynak adı", 10), std::string("Çok uzun\xE2\x80\xA6"));

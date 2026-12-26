@@ -57,7 +57,7 @@ namespace hostsel {
                               {hostsel::selBounds, SL_BOUNDS_ITEMS(rows, tiles)}, {hostsel::selLand0, 4u * N},
                               {hostsel::selLand1, 4u * N}, {hostsel::selLand2, 4u * N}, {hostsel::selLand3, 4u * N},
                               {hostsel::selLandFull, 4u * N}, {hostsel::selGather, N}, {hostsel::selRing, N},
-                              {hostsel::selCosts, N}, {hostsel::selSweep, N}, {hostsel::selBad, N},
+                              {hostsel::selCosts, N}, {hostsel::selSweep, N}, {hostsel::selMend, N}, {hostsel::selBad, N},
                               {hostsel::selTrust, N}, {hostsel::selRows, rows}};
         for (const Step &step: order) {
             hostsel::dispatch((step.items + 63) / 64, 1, [&] {

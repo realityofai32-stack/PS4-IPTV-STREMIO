@@ -90,11 +90,9 @@ namespace threads {
         }
     }
 
-    Prompt::~Prompt() {
-        if (old >= 0) {
-            const Functions &f = functions();
-            f.set(f.self(), old);
-        }
+    void Prompt::change(int priority) {
+        const Functions &f = functions();
+        f.set(f.self(), priority);
     }
 #elif defined(__linux__)
     void prepare() {}
@@ -122,10 +120,8 @@ namespace threads {
         }
     }
 
-    Prompt::~Prompt() {
-        if (old >= 0) {
-            setpriority(PRIO_PROCESS, (id_t) syscall(SYS_gettid), old);
-        }
+    void Prompt::change(int priority) {   // DEFAULT: 0 here
+        setpriority(PRIO_PROCESS, (id_t) syscall(SYS_gettid), priority == DEFAULT ? 0 : priority);
     }
 #else
     void prepare() {}
@@ -140,6 +136,22 @@ namespace threads {
 
     Prompt::Prompt(bool) {}
 
-    Prompt::~Prompt() {}
+    void Prompt::change(int) {}
 #endif
+
+    Prompt::~Prompt() { rest(); }
+
+    void Prompt::rest() {
+        if (old >= 0 && !resting) {
+            change(old);
+            resting = true;
+        }
+    }
+
+    void Prompt::resume() {
+        if (old >= 0 && resting) {
+            change(DEFAULT);
+            resting = false;
+        }
+    }
 }

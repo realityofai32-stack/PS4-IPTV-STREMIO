@@ -1,0 +1,19 @@
+# the server is gone while a film plays, then Live TV (xtream; the server is stopped from outside 12 s after the start)
+wait 6
+press x
+wait 8
+press r2 3
+wait 1
+shot film
+press o
+wait 1
+press r1 2
+wait 1.5
+press x
+wait 3
+shot live-1
+wait 6
+shot live-2
+wait 8
+shot live-3
+quit

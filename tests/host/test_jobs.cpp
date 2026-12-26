@@ -79,6 +79,24 @@ TEST(jobs_priority_order) {
     jobs.stop();
 }
 
+TEST(jobs_important_counts_lists_and_details_not_pictures) {
+    JobSystem jobs;
+    std::atomic<bool> go{false};
+    const auto hold = [&go](const CancelToken &) { while (!go) std::this_thread::yield(); };
+    jobs.start(1);
+    CHECK(jobs.important() == 0);
+    jobs.submit(JobPriority::Low, "image", hold, nullptr);
+    jobs.submit(JobPriority::Low, "image", hold, nullptr);
+    CHECK(jobs.important() == 0);
+    jobs.submit(JobPriority::Normal, "list", hold, nullptr);
+    jobs.submit(JobPriority::High, "details", hold, nullptr);
+    CHECK(jobs.important() == 2);
+    go = true;
+    jobs.waitIdle();
+    CHECK(jobs.important() == 0);
+    jobs.stop();
+}
+
 TEST(jobs_stop_cancels_running_work) {
     JobSystem jobs;
     jobs.start(1);

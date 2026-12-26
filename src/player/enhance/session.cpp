@@ -1,5 +1,6 @@
 #include "session.h"
 #include "capture.h"
+#include "pair_trace.h"
 
 #include <algorithm>
 #include <chrono>
@@ -35,6 +36,9 @@ namespace enhance {
         // NG18: a live source picture being restored is waited for longer (the graphics processor's few ms, in turn
         // with the drawing): shown without it, it would stand out from the pictures around it
         constexpr auto RESTORE_LIVE_WAIT = std::chrono::milliseconds(40);
+        // UI3B: ... and before anything is on the screen: the graphics processor's first restorations are compared with the
+        // processor's (about 18 ms each), and the first one or two pictures of a live stream went out without theirs
+        constexpr auto FIRST_LIVE_WAIT = std::chrono::milliseconds(500);
         constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
 
         double now() {
@@ -126,6 +130,7 @@ namespace enhance {
         restoration::Strength strength;    // ... with this (feeder, before `ready`)
         bool live = false;
         bool wantsSmall = false;
+        V7VideoPicture view{};             // UI7: its source as decoded (Repeats)
         Image from, image;                 // its own pixels, and what is shown (and read by pairs)
         std::unique_ptr<Pyramid> small;
         double work = 0;                   // seconds, for this picture
@@ -153,6 +158,7 @@ namespace enhance {
             Image image;
             double phase = 0;
             bool made = false, ready = false, elsewhere = false;   // elsewhere: drawn by the PictureMaker
+            bool tooDifferent = false;   // UI3B: not made because the two pictures have too little in common here
         };
 
         const V7VideoFrames *frames;
@@ -162,6 +168,7 @@ namespace enhance {
         bool deadline = false;             // NATIVE5-FIX2: ... for this pair alone: Selection would be late
         bool probe = false;                // NATIVE5-FIX3: Selection made it to measure itself (SelectBudget)
         bool gated = false;                // NATIVE5-FIX4: NATIVE4's engine by the film's gate (SelectGate)
+        bool selection = false;    // UI5: the Selection engine makes it
         double lead = std::numeric_limits<double>::quiet_NaN();   // NATIVE5-FIX3: start to its first picture's time
         double speed = 1;                  // NATIVE5-FIX2: the playback speed it was planned at
         uint64_t number = 0;
@@ -251,6 +258,7 @@ namespace enhance {
         // nobody else is left: every frame is released here
         items.clear();
         held.reset();
+        compared.reset();
         waiting.clear();
         for (auto &p: pictures) {
             p->pair.reset();
@@ -415,7 +423,7 @@ namespace enhance {
         const double priorFps = p->live ? cadence.fps() : 0;
         const double maxGap = priorFps > 0 ? std::clamp(1.8 / priorFps, 0.05, MAX_GAP) : MAX_GAP;
         const bool continuous = cadence.add(p->time, maxGap);
-        const double fps = cadence.fps();
+        double fps = cadence.fps();
         if (!continuous) {
             grid = NONE;
         }
@@ -423,6 +431,39 @@ namespace enhance {
         Idle idle = Idle::None;
         const bool want = a.smooth != Smooth::Off && std::isfinite(p->time);
         const bool progressive = want && !frames.interlaced(raw);
+        // UI7: film in a faster stream (repeats.h): what is the picture before once more is left out, and the others are
+        // shown at the film's own times
+        if (progressive && pixels && processor) {
+            const Plane &luma = imageOf(view).p[0];
+            const bool first = !compared || !continuous;
+            const Repeats::Verdict v = repeats.add(p->time, first ? Likeness() : likeness(imageOf(compared->view).p[0], luma), first);
+            const double film = repeats.fps();
+            if (film != filmFps) {
+                if (film > 0) {
+                    LOG_I("motion", "filter session %llu: film of %.3f pictures a second in a stream of %.3f: the repeated "
+                          "ones are left out", (unsigned long long) sessionId, film, fps);
+                } else {
+                    LOG_I("motion", "filter session %llu: no repeated pictures any more (%llu were left out)",
+                          (unsigned long long) sessionId, (unsigned long long) repeats.leftOut());
+                }
+                filmFps = film;
+                Control::get().updateForSession(sessionId, [film](Stats &st) { st.filmFps = film; });
+            }
+            if (v.repeat) {
+                Control::get().updateForSession(sessionId, [](Stats &st) {
+                    st.input++;
+                    st.leftOut++;
+                });
+                return;     // collect() releases it
+            }
+            p->time = v.time;
+            p->view = view;
+            compared = p;
+            fps = film > 0 ? film : fps;
+        } else if (compared) {
+            compared.reset();
+            repeats.reset();
+        }
         if (newInput) {
             exitflow::step(exitflow::Step::FirstInput);
             LOG_I("motion", "filter session %llu first input: pts=%.6f live=%d cadence=%d refresh=%.3f restoration=%d",
@@ -591,7 +632,7 @@ namespace enhance {
             items.insert(items.end(), added.begin(), added.end());
         }
         room = priming ? std::max(5, pool.threads() + 2)
-                       : smoothing ? (p->live ? LIVE_LOOKAHEAD : filmRoom(pool.threads(), p->restore))   // NATIVE6
+                       : smoothing ? (p->live ? LIVE_LOOKAHEAD : filmRoom(pool.threads(), p->restore, fps * speed))   // NATIVE6, UI6
                        : p->restore ? FILTER_ROOM : 1;
 
         const int queued = groups + (held ? 1 : 0);
@@ -839,6 +880,7 @@ namespace enhance {
                 }
             }
         }
+        pair.selection = effort.select;
         PictureMaker *const maker = Control::get().maker();
         const bool scene = motion->analyse(pair.first->image, *pair.first->small, pair.second->image,
                                            *pair.second->small, effort, &pair.cancelled,
@@ -855,8 +897,12 @@ namespace enhance {
             const bool lastOf3 = std::isfinite(filmAt) && pair.outputs.size() >= 3 && i + 1 == pair.outputs.size();
             const double drawStart = now();
             lastPaintTiming() = PaintTiming();
+            // UI4: the pair's next picture: its vectors are found while the graphics processor draws this one
+            const double next = i + 1 < pair.outputs.size() ? pair.outputs[i + 1].phase
+                                                            : std::numeric_limits<double>::quiet_NaN();
             o.made = scene && !pair.cancelled.load(std::memory_order_relaxed)
-                     && motion->render(pair.first->image, pair.second->image, o.phase, o.image, &pair.cancelled, maker);
+                     && motion->render(pair.first->image, pair.second->image, o.phase, o.image, &pair.cancelled, maker,
+                                       next);
             if (lastOf3 && o.made) {
                 const double drawEnd = now();
                 const double t0 = pair.first->time, t1 = pair.second->time;
@@ -888,6 +934,7 @@ namespace enhance {
                     }
                 });
             }
+            o.tooDifferent = scene && !o.made && motion->tooDifferent();
             o.elsewhere = o.made && motion->madeElsewhere();
             calculated += o.made;
             if (o.made && calculated == 1) {
@@ -917,6 +964,7 @@ namespace enhance {
             const bool selected = effort.select, light = pair.light && !pair.deadline, deadline = pair.deadline;
             const bool byGate = pair.gated;   // NATIVE5-FIX4
             const bool staged = motion->selected();
+            const double aheadMs = motion->aheadSeconds() * 1000;
             double stage[Selection::STAGES] = {};
             int shared = 0;
             if (staged) {
@@ -926,7 +974,10 @@ namespace enhance {
             const unsigned long long probes = budget.probeCount(), probesLate = budget.failedProbes();
             Control::get().updateForSession(sessionId, [calculated, searched, searchedElsewhere, still, kept, selected,
                                                         light, deadline, staged, stage, shared, probes,
-                                                        probesLate, byGate](Stats &st) {
+                                                        probesLate, byGate, aheadMs](Stats &st) {
+                if (calculated) {
+                    st.ahead.add(aheadMs);
+                }
                 st.selectionPairs += selected;   // NATIVE5-FIX2
                 st.gatePairs += byGate;          // NATIVE5-FIX4
                 st.lightPairs += light;
@@ -953,10 +1004,13 @@ namespace enhance {
         pair.waited = motion->waitedSeconds();
         spareMotion().give(std::move(motion), w, h);
         pair.seconds = now() - start;
+        if (gated && !effort.select && calculated == pair.outputs.size()) {   // UI6: how much of the time NATIVE4 needs here
+            Control::get().selectGate().wholePair(pair.seconds, period);
+        }
     }
 
     void VideoSession::countOutput(double time, bool generated, bool fullQuality, bool elsewhere, bool substitute,
-                                   bool sceneCut) {
+                                   bool sceneCut, bool tooDifferent) {
         if (!(time >= secondStart && time < secondStart + 5)) {   // the first one, or a seek
             secondStart = time;
             second = 0;
@@ -975,6 +1029,7 @@ namespace enhance {
             st.generatedElsewhere += elsewhere;
             st.repeated += substitute;
             st.cutSubstitutes += sceneCut && substitute;
+            st.differentSubstitutes += tooDifferent && substitute;
             if (fps >= 0) {
                 st.outputFps = fps;
             }
@@ -1090,7 +1145,9 @@ namespace enhance {
                 const auto available = [this] { return ready(items.front()); };
                 if (next.pair ? next.pair->live : next.source->live) {
                     // FreeBSD's CLOCK_MONOTONIC differs from the PS4 libc++ steady clock.
-                    const auto limit = !next.pair && next.source->restore ? RESTORE_LIVE_WAIT : LIVE_WAIT;
+                    const auto limit = next.pair || !next.source->restore ? LIVE_WAIT
+                                       : delivered                        ? RESTORE_LIVE_WAIT
+                                                                          : FIRST_LIVE_WAIT;
                     if (!changed.wait_until(l, std::chrono::system_clock::now() + limit, available)) {
                         liveMiss = true;
                         if (next.pair) {
@@ -1215,6 +1272,8 @@ namespace enhance {
             const bool fullQuality = generated && item.pair->quality == Quality::High;
             const bool elsewhere = generated && item.pair->outputs[item.output].elsewhere;
             const bool sceneCut = substitute && item.pair && !item.pair->late && item.pair->cut;
+            const bool tooDifferent = substitute && item.pair && !item.pair->late && !item.source
+                                      && item.pair->outputs[item.output].tooDifferent;
             // NG17-FIX3: engineering capture (capture.h; armed only by the Validation's capture step)
             const uint64_t capturePair = item.pair ? item.pair->number : 0;
             const double capturePhase = item.pair && !item.source ? item.pair->outputs[item.output].phase : 0;
@@ -1238,6 +1297,8 @@ namespace enhance {
                                          restored && sources[which]->clean);
                 }
             }
+            const double pairTime = item.pair && !item.source ? item.pair->first->time : NONE;   // UI5: pair_trace.h
+            const bool byNative4 = generated && !item.pair->selection;
             item = Item();
             collect();
             if (frame != nullptr) {   // without memory for a reference this picture is left out
@@ -1245,7 +1306,11 @@ namespace enhance {
                 capture::offer(frames, frame, time, generated ? capture::Made : substitute ? capture::Substitute
                                                                                           : capture::Source,
                                capturePair, capturePhase, captureQuality, elsewhere, &captureStrength, captureClean);
-                countOutput(time, generated, fullQuality, elsewhere, substitute, sceneCut);
+                if (std::isfinite(pairTime)) {
+                    pairtrace::note(pairTime, generated ? byNative4 ? pairtrace::Shown::Native4 : pairtrace::Shown::Selection
+                                              : sceneCut || tooDifferent ? pairtrace::Shown::Kept : pairtrace::Shown::Repeated);
+                }
+                countOutput(time, generated, fullQuality, elsewhere, substitute, sceneCut, tooDifferent);
                 films.pulled(time / speed);
                 filmOffset.store(films.deadline(0.0), std::memory_order_relaxed);   // NATIVE5-FIX2
                 if (filmLate > reportedLate) {

@@ -6,9 +6,17 @@
 #ifndef PS4IPTV_UI_PICTOGRAM_H
 #define PS4IPTV_UI_PICTOGRAM_H
 
+#include <algorithm>
+
 #include <vector>
 
 #include "cross2d/c2d.h"
+
+namespace ui2 {
+    namespace raster {
+        class Canvas;
+    }
+}
 
 namespace ui {
 
@@ -39,6 +47,7 @@ namespace ui {
         User,
         Restart,
         Info
+        , Source, Alert, Bolt, Peers, Ask, Link, Compass, Sliders, Disc, Usb, Net, Film, List, More   // V7's interface (src/ui2)
     };
 
     class Pictogram : public c2d::RectangleShape {
@@ -49,6 +58,11 @@ namespace ui {
         void setColor(const c2d::Color &color);
 
         Pict kind() const { return what; }
+
+        // where its drawing starts and how wide it is inside the box: what is aligned to an edge or centred is what is seen
+        float inkLeft() const { return inkTo > inkFrom ? inkFrom : 0; }
+
+        float inkWidth() const { return inkTo > inkFrom ? inkTo - inkFrom : getSize().x; }
 
     private:
         void line(float x0, float y0, float x1, float y1);
@@ -71,6 +85,17 @@ namespace ui {
         std::vector<c2d::Shape *> fills;     // coloured by their fill
         std::vector<c2d::Shape *> outlines;  // coloured by their outline
         std::vector<c2d::C2DObject *> texts;
+        // the strokes go into one picture with soft edges (ui2/smooth.h), drawn once for every kind,
+        // size and line width; `canvas` is there only while it is drawn
+        bool soft = false;
+        ui2::raster::Canvas *canvas = nullptr;
+        c2d::RectangleShape *ink = nullptr;
+        float inkFrom = 1000, inkTo = -1000;
+
+        void covers(float x, float half) {
+            inkFrom = std::min(inkFrom, x - half);
+            inkTo = std::max(inkTo, x + half);
+        }
     };
 }
 

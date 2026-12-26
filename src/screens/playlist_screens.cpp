@@ -16,6 +16,8 @@
 #include "../player/protocols.h"
 #include "../storage/catalog_cache.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using namespace iptv;
 
@@ -64,7 +66,7 @@ namespace {
             screens::header(this, tr(isNew ? "playlist.add_title" : "playlist.edit_title"), tr("playlist.subtitle"));
             const char *captions[FIELDS] = {"playlist.name", "playlist.url", "playlist.user_agent"};
             for (int i = 0; i < FIELDS; i++) {
-                fields[i] = new screens::FieldRow(FloatRect(theme::SAFE_X, 230 + (float) i * 104, 1000, 88),
+                fields[i] = new screens::FieldRow(FloatRect(theme::SAFE_X, (176.0f + (float) i * 124), 1100.0f, 104.0f),
                                                   tr(captions[i]));
                 add(fields[i]);
             }
@@ -72,14 +74,17 @@ namespace {
             float x = theme::SAFE_X;
             for (int i = 0; i < BUTTONS; i++) {
                 float w = i == 2 ? 220.0f : 340.0f;
-                buttons[i] = new ui::Button(tr(labels[i]), FloatRect(x, 586, w, 84), i == 1);
+                buttons[i] = new ui::Button(tr(labels[i]), FloatRect(x, (200.0f + FIELDS * 124), w, 68.0f));
+                buttons[i]->fitWidth(160, 420);
+                w = buttons[i]->getSize().x - 12;      // 12 between them
                 add(buttons[i]);
                 x += w + 24;
             }
-            status = ui::box(this, FloatRect(1160, 230, 664, 544), theme::surface(), theme::RADIUS);
+            status = ui::box(this, FloatRect((1290.0f - 40), (176.0f - 36), 664, 544),
+                              theme::none(), theme::RADIUS);
             statusTitle = ui::label(status, tr("playlist.status_title"), theme::HEADING, 40, 36, ui::Weight::SemiBold);
             statusBody = ui::label(status, "", theme::BODY, 40, 100, ui::Weight::Regular, theme::textSecondary());
-            statusBody->setMaxWidth(584);
+            statusBody->setMaxWidth(534.0f);
             statusBody->setMaxLines(11);
             spinner = new ui::Spinner(18);
             spinner->setPosition(40, 110);
@@ -326,10 +331,10 @@ namespace {
             ui::background(this);
             screens::header(this, tr("m3u.info"), app.session().profile.name);
             panel = ui::box(this, FloatRect(theme::SAFE_X, 200, theme::SCREEN_W - 2 * theme::SAFE_X, 760),
-                            theme::surface(), theme::RADIUS);
+                            theme::none(), theme::RADIUS);
             for (int i = 0; i < ROWS; i++) {
                 float y = 30 + (float) i * 48;
-                captions[i] = ui::label(panel, "", theme::BODY, 48, y, ui::Weight::Regular, theme::textSecondary());
+                captions[i] = ui::label(panel, "", theme::BODY, 0, y, ui::Weight::Regular, theme::textSecondary());
                 captions[i]->setMaxWidth(760);
                 values[i] = ui::label(panel, "", theme::BODY, 0, y, ui::Weight::SemiBold);
                 values[i]->setAlign(ui::Align::Right, panel->getSize().x - 48);
@@ -410,103 +415,9 @@ namespace {
 
 namespace {
 
-    // Add Source: three large, self-explaining choices side by side over the dimmed screen
-    class SourceChooserScreen : public Screen {
-    public:
-        static constexpr int CARDS = 5;
-
-        explicit SourceChooserScreen(App &a) : Screen(a, true) {
-            const float cardW = 340;
-            const float cardH = 460;
-            const float gap = 24;
-            const float pad = 32;
-            const float x0 = (theme::SCREEN_W - CARDS * cardW - (CARDS - 1) * gap) / 2;
-            const float y0 = 360;
-            auto *title = ui::label(this, tr("source.add_title"), theme::TITLE, 0, 220, ui::Weight::SemiBold,
-                                    theme::textStrong());
-            title->setAlign(ui::Align::Center, theme::SCREEN_W);
-            const char *names[CARDS] = {"source.type_xtream", "source.type_m3u_short", "source.type_stalker_short",
-                                        "source.type_jellyfin_short", "source.type_stremio_short"};
-            const char *details[CARDS] = {"source.type_xtream_detail", "source.type_m3u_detail",
-                                          "source.type_stalker_detail", "source.type_jellyfin_detail",
-                                          "source.type_stremio_detail"};
-            const char *provides[CARDS] = {"source.provides_xtream", "source.provides_m3u", "source.provides_stalker",
-                                           "source.provides_jellyfin", "source.provides_stremio"};
-            for (int i = 0; i < CARDS; i++) {
-                Card &c = cards[i];
-                c.bg = ui::box(this, FloatRect(x0 + (float) i * (cardW + gap), y0, cardW, cardH), theme::card(),
-                               theme::RADIUS_LARGE);
-                c.bg->setOutlineColor(theme::accent());
-                c.mark = ui::box(c.bg, FloatRect(pad, 44, 48, 6), theme::accent(), 3);
-                c.name = ui::label(c.bg, tr(names[i]), theme::HEADING, pad, 72, ui::Weight::SemiBold);
-                c.name->setMaxWidth(cardW - 2 * pad);
-                auto *d = ui::label(c.bg, tr(details[i]), theme::BODY, pad, 140, ui::Weight::Regular, theme::textSecondary());
-                d->setMaxWidth(cardW - 2 * pad);
-                d->setMaxLines(6);
-                auto *pv = ui::label(c.bg, tr(provides[i]), theme::LABEL, pad, cardH - 100, ui::Weight::SemiBold,
-                                     theme::accentText());
-                pv->setMaxWidth(cardW - 2 * pad);
-                pv->setMaxLines(2);
-            }
-            screens::hintBar(this, {{A::Confirm, tr("common.select")}, {A::Back, tr("common.back")}});
-            refresh();
-        }
-
-        const char *name() const override { return "source-chooser"; }
-
-        void handleInput(const InputEvent &e) override {
-            if (e.button == PadButton::Left || e.button == PadButton::Right) {
-                focus = e.button == PadButton::Right ? std::min(CARDS - 1, focus + 1) : std::max(0, focus - 1);
-                refresh();
-            } else if (e.button == PadButton::Cross && !e.repeat) {
-                int choice = focus;
-                App &a = app;
-                a.pop();
-                if (choice == 0) {
-                    a.push(screens::makeProfileEdit(a, Profile()));
-                } else if (choice == 1) {
-                    Profile p;
-                    p.type = SourceType::M3u;
-                    a.push(screens::makePlaylistEdit(a, p));
-                } else if (choice == 4) {
-                    // NG27-FIX1: Stremio is one source (an account and its add-ons): signing in, or its add-ons
-                    screens::openStremio(a);
-                } else {
-                    Profile p;
-                    p.type = choice == 2 ? SourceType::Stalker : SourceType::Jellyfin;
-                    a.push(screens::makeProfileEdit(a, p));
-                }
-            } else if (e.button == PadButton::Circle && !e.repeat) {
-                app.pop();
-            }
-        }
-
-    private:
-        struct Card {
-            RectangleShape *bg;
-            RectangleShape *mark;
-            ui::Label *name;
-        };
-
-        void refresh() {
-            for (int i = 0; i < CARDS; i++) {
-                bool f = i == focus;
-                cards[i].bg->setFillColor(f ? theme::cardHover() : theme::card());
-                cards[i].bg->setOutlineThickness(f ? theme::FOCUS_BORDER : 0);
-                cards[i].name->setColor(f ? theme::textStrong() : theme::textPrimary());
-            }
-        }
-
-        Card cards[CARDS];
-        int focus = 0;
-    };
 }
 
 namespace screens {
-    Screen *makeSourceChooser(App &app) {
-        return new SourceChooserScreen(app);
-    }
-
     Screen *makePlaylistEdit(App &app, const Profile &profile) {
         return new PlaylistEditScreen(app, profile);
     }

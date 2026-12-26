@@ -4,6 +4,9 @@
 #include <unordered_set>
 
 #include "stremio_service.h"
+#include "../images/picture_hosts.h"
+#include "favorite_titles.h"
+#include "stream_texts.h"
 #include "stream_choice.h"
 #include "../iptv/archive_org.h"
 #include "../iptv/stream_quality.h"
@@ -22,20 +25,22 @@ using namespace iptv;
 namespace {
     const size_t MAX_BYTES = 16u << 20;
 
-    http::Response get(const std::string &url, const CancelToken &token, long timeoutMs) {
+    http::Response get(const std::string &url, const CancelToken &token, long timeoutMs, bool background = false) {
         http::Request req;
+        req.background = background;
         req.url = url;
         req.cancel = token.shared();
-        req.connectTimeoutMs = 10000;
+        req.connectTimeoutMs = 15000;
         req.totalTimeoutMs = timeoutMs;
+        req.stallTimeoutS = 45;   // an add-on that asks many sites itself answers late, then at once
         req.maxBytes = MAX_BYTES;
         return http::get(req);
     }
 
     // an add-on request; the built-in Internet Archive add-on is answered here from archive.org's public APIs
-    http::Response fetch(const std::string &url, const CancelToken &token, long timeoutMs) {
+    http::Response fetch(const std::string &url, const CancelToken &token, long timeoutMs, bool background = false) {
         if (!archive::isInternal(url)) {
-            return get(url, token, timeoutMs);
+            return get(url, token, timeoutMs, background);
         }
         archive::Plan plan = archive::plan(url);
         http::Response r;
@@ -59,12 +64,20 @@ namespace {
         return r;
     }
 
+    // where the title's cover comes from should the add-on's own server give none (images/picture_hosts.h)
+    void noteCover(const Movie &m) { images::standins().note(m.icon, m.streamId); }
+
+    void noteCover(const Series &s) { images::standins().note(s.cover, s.seriesId); }
+
     template<typename Catalog, typename Item>
     std::shared_ptr<Catalog> buildCatalog(std::vector<Category> categories, std::vector<Item> items, int64_t savedAt,
                                           bool fromCache) {
         auto catalog = std::make_shared<Catalog>();
         int parsed = (int) items.size();
         catalog->assign(std::move(categories), std::move(items));
+        for (const auto &i: catalog->items()) {
+            noteCover(i);
+        }
         catalog->buildSearch();
         catalog->buildSortKeys();
         catalog->savedAt = savedAt;
@@ -121,7 +134,7 @@ namespace {
                     budgetOver = true;
                     break;
                 }
-                http::Response r = fetch(stremio::catalogUrl(base, *st.catalog, st.skip), token, 30000);
+                http::Response r = fetch(stremio::catalogUrl(base, *st.catalog, st.skip), token, 60000);
                 std::vector<Item> got;
                 int count = 0;
                 if (!r.ok() || !parse(r.body, st.cat, got, count)) {
@@ -240,7 +253,7 @@ std::shared_ptr<const StremioService::Addon> StremioService::manifestOf(Manifest
             return nullptr;
         }
     }
-    http::Response r = fetch(manifestUrl, token, 15000);
+    http::Response r = fetch(manifestUrl, token, 45000);
     if (token.canceled()) {
         return nullptr;
     }
@@ -421,7 +434,7 @@ CancelToken StremioService::authenticate(const Profile &profile, sources::AuthCa
             out->message = err;
             return;
         }
-        http::Response r = fetch(manifest, token, 20000);
+        http::Response r = fetch(manifest, token, 45000);
         if (token.canceled()) {
             return;
         }
@@ -844,7 +857,7 @@ CancelToken StremioService::loadMore(const Profile &profile, std::shared_ptr<con
             out->ok = true;   // a catalog without pages (or no longer offered): this was all of it
             return;
         }
-        http::Response r = fetch(stremio::catalogUrl(a->base, *catalog, cursor.skip), token, 30000);
+        http::Response r = fetch(stremio::catalogUrl(a->base, *catalog, cursor.skip), token, 60000);
         if (token.canceled()) {
             return;
         }
@@ -917,6 +930,35 @@ CancelToken StremioService::loadMoreSeries(const Profile &profile, std::shared_p
     return loadMore<SeriesCatalog, Series>(profile, std::move(current), cursor, false, std::move(callback));
 }
 
+template<typename Catalog, typename Item>
+CancelToken StremioService::join(std::shared_ptr<const Catalog> current, std::vector<Item> titles, bool movies,
+                                 std::function<void(sources::MoreOutcome<Catalog> &)> callback) {
+    auto out = std::make_shared<sources::MoreOutcome<Catalog>>();
+    const Category library{libraryCategory(movies ? "movie" : "series"), i18n::tr("stremio.library"), ""};
+    return jobs.submit(JobPriority::Normal, movies ? "stremio favorite movies" : "stremio favorite series",
+                       [out, current, titles, library](const CancelToken &) {
+        favtitles::Joined<Item> j = favtitles::join(*current, titles, library, (size_t) stremio::MAX_ITEMS);
+        out->ok = true;
+        out->added = j.changed;
+        if (j.changed > 0) {
+            out->catalog = buildCatalog<Catalog>(std::move(j.categories), std::move(j.items), current->savedAt, current->fromCache);
+            out->catalog->shareCategory(library, j.library);
+        }
+    }, [out, callback]() {
+        callback(*out);
+    });
+}
+
+CancelToken StremioService::joinMovies(std::shared_ptr<const MovieCatalog> current, std::vector<Movie> titles,
+                                       std::function<void(sources::MoreOutcome<MovieCatalog> &)> callback) {
+    return join<MovieCatalog, Movie>(std::move(current), std::move(titles), true, std::move(callback));
+}
+
+CancelToken StremioService::joinSeries(std::shared_ptr<const SeriesCatalog> current, std::vector<Series> titles,
+                                       std::function<void(sources::MoreOutcome<SeriesCatalog> &)> callback) {
+    return join<SeriesCatalog, Series>(std::move(current), std::move(titles), false, std::move(callback));
+}
+
 template<typename Info>
 CancelToken StremioService::loadInfo(const Profile &profile, const std::string &id, bool series,
                                      std::function<void(sources::InfoOutcome<Info> &)> callback) {
@@ -945,7 +987,7 @@ CancelToken StremioService::loadInfo(const Profile &profile, const std::string &
                 continue;
             }
             asked = true;
-            http::Response r = fetch(stremio::metaUrl(a->base, type, id), token, 20000);
+            http::Response r = fetch(stremio::metaUrl(a->base, type, id), token, 45000);
             if (token.canceled()) {
                 return;
             }
@@ -986,8 +1028,17 @@ CancelToken StremioService::loadSeriesInfo(const Profile &profile, const std::st
     return loadInfo<SeriesInfo>(profile, id, true, std::move(callback));
 }
 
+void StremioService::restingOn(const Profile &session, bool episode, const std::string &id, double now) {
+    if (!session.isAddon() || !ahead.rest(id.empty() ? "" : (episode ? "e" : "m") + id, now)) {
+        return;
+    }
+    LOG_I("stremio", "the title under the focus: its sources are asked for ahead");
+    aheadToken.cancel();
+    aheadToken = streams(session, episode, id, [](const StreamsUpdate &) {}, Asking::Ahead);
+}
+
 CancelToken StremioService::streams(const Profile &session, bool episode, const std::string &id,
-                                    std::function<void(const StreamsUpdate &)> onUpdate) {
+                                    std::function<void(const StreamsUpdate &)> onUpdate, Asking how) {
     if (session.isStremioSource() && onTitleStreams) {
         onTitleStreams();   // NEXT4 §9: the account's add-ons fresh enough (asked in the background when not)
     }
@@ -1080,7 +1131,9 @@ CancelToken StremioService::streams(const Profile &session, bool episode, const 
     for (size_t k = 0; k < list.size(); k++) {
         Member m = list[k];
         auto mine = std::make_shared<Answer>();   // the job's own answer: handed to the main thread by its callback
-        jobs.submit(JobPriority::High, "stremio stream", [mine, m, k, known, parent, type, play](const CancelToken &) {
+        std::shared_ptr<StreamAnswers> kept = answers;
+        jobs.submit(how == Asking::Ahead ? JobPriority::Low : JobPriority::High, "stremio stream",
+                    [mine, m, k, known, parent, type, play, kept, how](const CancelToken &) {
             Answer &a = *mine;
             a.state.name = m.name;
             std::string err;
@@ -1108,7 +1161,7 @@ CancelToken StremioService::streams(const Profile &session, bool episode, const 
             a.asked = true;
             stremio::Streams s;
             size_t bytes = 0;
-            bool readable = false;
+            bool readable = false, reused = false;
             http::Response failure;
             auto add = [&s](stremio::Streams &&more) {
                 for (auto &st: more.playable) {
@@ -1121,7 +1174,7 @@ CancelToken StremioService::streams(const Profile &session, bool episode, const 
                 s.skippedHeaders += more.skippedHeaders;
             };
             if (inlineHere) {
-                http::Response r = fetch(stremio::metaUrl(addon->base, type, play.metaId), parent, 15000);
+                http::Response r = fetch(stremio::metaUrl(addon->base, type, play.metaId), parent, 45000);
                 if (parent.canceled()) {
                     return;
                 }
@@ -1135,12 +1188,24 @@ CancelToken StremioService::streams(const Profile &session, bool episode, const 
                 }
             }
             if (streamHere) {
-                http::Response r = fetch(stremio::streamUrl(addon->base, type, play.videoId), parent, 15000);
+                const std::string address = stremio::streamUrl(addon->base, type, play.videoId);
+                http::Response r;
+                stremio::Streams more;
+                reused = kept->find(address, how == Asking::Fresh, clockx::monotonic, [&parent]() { return parent.canceled(); },
+                                    r.body);
+                bool parsed = false;
+                if (reused) {
+                    r.status = 200;
+                    parsed = stremio::parseStreams(r.body, more);
+                } else {
+                    r = fetch(address, parent, 45000, how == Asking::Ahead);
+                    parsed = r.ok() && stremio::parseStreams(r.body, more);
+                    kept->done(address, parsed && !more.playable.empty() ? r.body : "", clockx::monotonic());
+                }
                 if (parent.canceled()) {
                     return;
                 }
-                stremio::Streams more;
-                if (r.ok() && stremio::parseStreams(r.body, more)) {
+                if (parsed) {
                     readable = true;
                     bytes += r.body.size();
                     add(std::move(more));
@@ -1161,6 +1226,9 @@ CancelToken StremioService::streams(const Profile &session, bool episode, const 
             }
             a.received = s.playable.size() + (size_t) s.skipped;
             a.overBound = readOptions(s, *addon, a.state.name, a.options);
+            for (const auto &o: a.options) {
+                streamtexts::parse(o.name, o.description, o.filename);   // read here, kept for the pages
+            }
             s.playable.clear();
             a.counts = std::move(s);
             a.state.streams = (int) a.options.size();
@@ -1171,9 +1239,10 @@ CancelToken StremioService::streams(const Profile &session, bool episode, const 
                 torrents += o.isTorrent() ? 1 : 0;
             }
             // NEXT4 §8: every stage's count (no address, no add-on name: the add-ons' order in the collection is k)
-            LOG_I("stremio", "streams of add-on %zu: %zu in its answer%s (%zu bytes), %zu playable, %d kept (%d torrents)"
+            LOG_I("stremio", "streams of add-on %zu: %zu in its answer%s%s (%zu bytes), %zu playable, %d kept (%d torrents)"
                              "%s, %d skipped (YouTube %d, external %d, Usenet / archive / other %d, headers that cannot be "
-                             "sent %d)", k + 1, a.received, inlineHere ? " and the title's details" : "", bytes,
+                             "sent %d)", k + 1, a.received, inlineHere ? " and the title's details" : "",
+                  reused ? " of a moment ago" : "", bytes,
                   a.received - (size_t) a.counts.skipped, a.state.streams, torrents,
                   a.overBound > 0 ? ", over V7's per-add-on bound" : "", a.state.skipped, a.counts.skippedYouTube,
                   a.counts.skippedExternal, a.counts.skippedOther, a.counts.skippedHeaders);
@@ -1231,9 +1300,9 @@ CancelToken StremioService::check(const sources::StreamOption &option,
         http::Request req;
         req.url = option.url;
         req.cancel = token.shared();
-        req.connectTimeoutMs = 4000;
-        req.totalTimeoutMs = 6000;
-        req.stallTimeoutS = 5;
+        req.connectTimeoutMs = 8000;
+        req.totalTimeoutMs = 15000;
+        req.stallTimeoutS = 12;
         req.retries = 0;
         req.userAgent = option.userAgent;
         for (const auto &h: option.headers) {
@@ -1362,10 +1431,12 @@ CancelToken StremioService::search(const Profile &session, const std::string &qu
                 }
                 asked++;
                 a.searchable = true;
-                http::Response r = fetch(stremio::searchUrl(addon->base, c, query), parent, 12000);
+                http::Response r = fetch(stremio::searchUrl(addon->base, c, query), parent, 45000);
                 int count = 0;
                 bool ok = r.ok() && (c.type == "movie" ? stremio::parseMovies(r.body, "", a.movies, count)
                                                        : stremio::parseSeries(r.body, "", a.series, count));
+                std::for_each(a.movies.begin(), a.movies.end(), [](const Movie &x) { noteCover(x); });
+                std::for_each(a.series.begin(), a.series.end(), [](const Series &x) { noteCover(x); });
                 a.answered |= ok;
                 if (!ok && !parent.canceled()) {
                     LOG_W("stremio", "search: a catalog answered %s", r.ok() ? "unreadably" : http::describe(r).c_str());
@@ -1436,7 +1507,7 @@ CancelToken StremioService::subtitles(const Profile &session, const std::string 
                 return;
             }
             const std::string url = stremio::subtitlesUrl(a->base, type, id, video);
-            http::Response r = fetch(url, token, 20000);
+            http::Response r = fetch(url, token, 45000);
             if (token.canceled()) {
                 return;
             }

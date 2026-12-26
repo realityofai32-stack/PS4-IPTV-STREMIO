@@ -35,6 +35,15 @@
 #include "../platform/log.h"
 #include "../player/pplay/video_texture.h"
 
+#include "../ui2/channel_guide.h"
+#include "../ui2/shapes.h"
+
+#include "../ui2/patience.h"
+#include "../ui2/glass.h"
+#include "../ui2/receive_buffer.h"
+#define POLICY(preset) patience::policy(preset, true)
+#define OPEN(playback, url, format) (playback).open(url, format, withReceiveBuffer(url))
+
 using namespace c2d;
 using namespace iptv;
 
@@ -42,10 +51,6 @@ namespace {
 
     const double OVERLAY_TIMEOUT = 5.0;
     const double ZAP_DEBOUNCE = 0.65;
-    const float CENTRE_W = 1160;
-    const float CENTRE_H = 300;
-    const float PILL_W = 460;
-    const float PILL_H = 72;
 
     // i18n-exempt-begin: technical stream format names
     // "HLS" / "MPEG-TS" / "MP4" / "RTMP": what the info overlay calls a playlist channel's stream
@@ -102,27 +107,7 @@ namespace {
     // i18n-exempt-end
 
 #ifdef PS4IPTV_ENGINEERING   // NG26: the recovery state is in the engineering detail only
-    const char *statusKey(stability::Status s) {
-        switch (s) {
-            case stability::Status::Opening:
-                return "recovery.status.opening";
-            case stability::Status::Playing:
-                return "recovery.status.playing";
-            case stability::Status::Buffering:
-                return "recovery.status.buffering";
-            case stability::Status::Reconnecting:
-                return "recovery.status.reconnecting";
-            case stability::Status::Refused:
-                return "recovery.status.refused";
-            default:
-                return "recovery.status.failed";
-        }
-    }
 
-    const char *stabilityKey(StabilityPreset p) {
-        return p == StabilityPreset::Fast ? "stability.fast" : p == StabilityPreset::MaxStability ? "stability.max"
-                                                                                                  : "stability.balanced";
-    }
 #endif
 
     class LivePlayerScreen : public Screen {
@@ -141,74 +126,8 @@ namespace {
             video->setShowGate([this]() { return app.playback().pictureReady(); });   // NG20: colour plan
             add(video);
 
-            // the V7 HUD (design-references/playback.webp): no top band, everything at the bottom over one shade -
-            // the state line, then the channel and what is on (left) with the clock (right), then the hints
-            namespace P = layout::player;
-            top = ui::box(this, FloatRect(0, 0, theme::SCREEN_W, 1), theme::none(), 0);
-            const float oy = P::H_SHADE_Y;
-            const float bh = theme::SCREEN_H - oy;
-            bottom = ui::box(this, FloatRect(0, oy, theme::SCREEN_W, bh), theme::none(), 0);
-            screens::hudShade(bottom, bh, 170, false);
-            status = ui::label(bottom, "", theme::LABEL, theme::SAFE_X, P::H_TIME_Y - oy, ui::Weight::SemiBold);
-            status->setMaxWidth(1700);
-            ui::box(bottom, FloatRect(theme::SAFE_X, P::H_BAR_Y - oy, theme::CONTENT_W, 1), theme::divider(), 0);
-            title = ui::label(bottom, "", theme::HEADING + 6, theme::SAFE_X, P::H_TITLE_Y - oy, ui::Weight::SemiBold,
-                              theme::textStrong());
-            title->setMaxWidth(1300);
-            subtitle = ui::label(bottom, "", theme::LABEL, theme::SAFE_X, P::H_META_Y - oy, ui::Weight::Regular,
-                                 theme::textSecondary());
-            subtitle->setMaxWidth(1300);
-            clock = ui::label(bottom, "", theme::HEADING, 0, P::H_TITLE_Y - oy + 4, ui::Weight::SemiBold);
-            clock->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
-            fav = ui::label(bottom, "", theme::LABEL, 0, P::H_META_Y - oy, ui::Weight::SemiBold, theme::warning());
-            fav->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
-            hints = new ui::HintBar();
-            hints->setOwner(this);   // its actions are this screen's keyboard shortcuts (also while the HUD is hidden)
-            hints->setPosition(theme::SAFE_X, layout::HINTS_Y - oy);
-            bottom->add(hints);
-            hints->setHints({{A::Confirm, tr("live.controls")}, {A::ChannelList, tr("live.channels")},
-                             {A::Guide, tr("live.guide")}, {A::Tabs, tr("live.channel")},
-                             {A::Favorite, tr("common.favorite")}, {A::Info, tr("player.info")},
-                             {A::Back, tr("common.back")}});
-
-            // centre: opening / reconnecting / HTTP 403 countdown / failure
-            centre = ui::box(this, FloatRect((theme::SCREEN_W - CENTRE_W) / 2, 380, CENTRE_W, CENTRE_H),
-                             theme::overlayPanel(), theme::RADIUS);
-            centreTitle = ui::label(centre, "", theme::HEADING, 0, 52, ui::Weight::SemiBold);
-            centreTitle->setAlign(ui::Align::Center, CENTRE_W);
-            centreTitle->setMaxWidth(CENTRE_W - 80);
-            centreText = ui::label(centre, "", theme::BODY, 0, 118, ui::Weight::Regular, theme::textSecondary());
-            centreText->setAlign(ui::Align::Center, CENTRE_W);
-            centreText->setMaxWidth(CENTRE_W - 80);
-            centreText->setMaxLines(2);
-            centreHint = new ui::HintBar();   // [X] Retry  [O] Back - for the device in use
-            centreHint->setOwner(this);
-            centreHint->setPosition(0, 206);
-            centreHint->setSize(CENTRE_W, layout::HINTS_H);
-            centre->add(centreHint);
-            spinner = new ui::Spinner(18);
-            spinner->setPosition((CENTRE_W - 18 * 3.6f) / 2, 230);
-            centre->add(spinner);
-
-            // small status pill over the picture: "Buffering..."
-            pill = ui::box(this, FloatRect((theme::SCREEN_W - PILL_W) / 2, 760, PILL_W, PILL_H),
-                           theme::overlayPanel(), PILL_H / 2);
-            pillText = ui::label(pill, "", theme::BODY, 84, ui::Label::centerOffset(theme::BODY, PILL_H),
-                                 ui::Weight::SemiBold);
-            pillText->setMaxWidth(PILL_W - 110);
-            pillSpinner = new ui::Spinner(12);
-            pillSpinner->setPosition(30, (PILL_H - 12) / 2);
-            pill->add(pillSpinner);
-            pill->setVisibility(Visibility::Hidden);
-
-            // technical info
-            info = infoPanel.build(this, theme::SCREEN_W - theme::SAFE_X, 180, true);   // NG26: screens::InfoPanel
-            infoWanted = app.settings().get().showTechnicalInfo;
-            info->setVisibility(infoWanted ? Visibility::Visible : Visibility::Hidden);
-
-            // the in-player channel list / group list and guide (above everything else, hidden until asked for)
-            buildDrawer();
-            buildGuide();
+            build();
+            return;
         }
 
         ~LivePlayerScreen() override {
@@ -221,6 +140,8 @@ namespace {
 
         const char *name() const override { return "live-player"; }
 
+        Arrival arrival() const override { return Arrival::None; }
+
         bool animating() const override { return true; }  // video: draw every frame
 
         void onEnter() override {
@@ -231,6 +152,7 @@ namespace {
             if (nav.tick(now)) {
                 syncPanels();   // a panel left alone closed by itself
             }
+            tickParts(now);
             if (nav.panel() == livenav::Panel::Guide && (guideDirty || now - lastGuide >= 1.0)) {
                 renderGuide(now);
             }
@@ -342,6 +264,234 @@ namespace {
         }
 
     private:
+        // ------------------------------------------------------------------ the picture's bands (V7 Final r2)
+        void build() {
+            namespace H = ui2::hud;
+            stage = new ui2::Identity(this, FloatRect(0, 0, theme::SCREEN_W, theme::SCREEN_H), FloatRect(480, 120, 960, 540));   // until the first picture
+            top = ui::box(this, FloatRect(0, 0, 1, 1), theme::none(), 0);
+            bottom = bands[1] = ui2::appear(this, FloatRect(0, H::Y, theme::SCREEN_W, H::H), theme::none(), 0, 16);
+            auto *shade = ui::box(bottom, FloatRect(0, -H::SHADE_UP, theme::SCREEN_W, H::H + H::SHADE_UP), theme::none(), 0);
+            screens::hudShade(shade, H::H + H::SHADE_UP, H::SOLID, false);
+            logo = new ui::LogoView(FloatRect(layout::SAFE_X, H::LOGO_Y, H::LOGO_W, H::LOGO_H), theme::HEADING, 12, 1.25f);
+            logo->setCornersRadius(theme::corner());
+            bottom->add(logo);
+            title = ui::label(bottom, "", theme::HEADING, H::NAME_X, H::NAME_Y, ui::Weight::SemiBold, theme::textStrong());
+            title->setMaxWidth(H::PROGRESS_W);
+            subtitle = ui::label(bottom, "", theme::BODY, H::NAME_X, H::SHOW_Y, ui::Weight::Regular, theme::textSecondary());
+            subtitle->setMaxWidth(H::PROGRESS_W);
+            progress = ui2::line(bottom, H::NAME_X, H::PROGRESS_Y, H::PROGRESS_W);
+            progress->setFillColor(theme::progressTrack());
+            status = ui::label(bottom, "", theme::LABEL, H::NAME_X, H::PROGRESS_Y - 6, ui::Weight::Regular, theme::warning());
+            status->setMaxWidth(H::PROGRESS_W);
+            left = ui::label(bottom, "", theme::LABEL, H::LEFT_X, H::LEFT_Y, ui::Weight::Regular, theme::textSecondary());
+            sweep = new ui2::Sweep(bottom, H::NAME_X, H::SHOW_Y + 20, 300);
+            waiting = ui::label(bottom, "", theme::LABEL, H::NAME_X + 326, H::SHOW_Y + 4, ui::Weight::Regular, theme::textSecondary());
+            waiting->setMaxWidth(800);
+            number = ui::label(bottom, "", theme::HEADING, 0, H::NAME_Y, ui::Weight::SemiBold, theme::textSecondary());
+            number->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
+            star = new ui::Pictogram(ui::Pict::StarFilled, 24, theme::accentText());
+            bottom->add(star);
+            after = ui::label(bottom, "", theme::LABEL, 0, H::SHOW_Y + 2, ui::Weight::Regular, theme::textSecondary());
+            after->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
+            after->setMaxWidth(layout::SAFE_RIGHT - H::NAME_X - H::PROGRESS_W - 40);
+            clockBand = bands[0] = ui2::appear(this, FloatRect(0, 0, theme::SCREEN_W, H::CLOCK_H), theme::none(), 0, -12);
+            ui::fade(clockBand, FloatRect(0, 0, theme::SCREEN_W, H::CLOCK_H), theme::overlay(), ui::Edge::Top);
+            clock = ui::label(clockBand, "", theme::BODY, 0, H::CLOCK_Y, ui::Weight::SemiBold, theme::textStrong());
+            clock->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
+            hints = new ui::HintBar();
+            hints->setOwner(this);
+            hints->setPosition(layout::SAFE_X, ui2::hints::Y - H::Y);
+            bottom->add(hints);
+            glass = new ui2::Glass(this);
+            info = infoPanel.build(this, layout::SAFE_X, H::INFO_Y);
+            infoWanted = app.settings().get().showTechnicalInfo;
+            ui2::show(info, infoWanted);
+            buildDrawer();
+            buildGuide();
+            lastInput = app.now();       // the band stays its five seconds
+        }
+
+        void tickParts(double now) {
+            sweep->tick(now);
+            glass->tick(now);
+            for (auto *g: {&drawerIn, &guideIn}) {
+                const bool side = g == &guideIn;
+                RectangleShape *box = side ? guidePanel : drawer;
+                if (box->isVisible()) {
+                    const float off = std::round(ui2::drawer::SLIDE * (1 - g->value(now)));
+                    box->setPosition(side ? ui2::drawer::GUIDE_X + off : -off, 0);
+                }
+            }
+            // the playing channel's programme, once it plays quietly (answers are kept in the session; one at a time)
+            if (pendingIndex < 0 && overlayVisible && recovery.status() == stability::Status::Playing) {
+                if (playsSince < 0) {
+                    playsSince = now;
+                } else if (now - playsSince > 1) {
+                    ui2::askGuide(app, channel(index));
+                }
+            } else {
+                playsSince = -1;
+            }
+        }
+
+        // after refresh(): the lines of the band, from what it found
+        void refreshBand(stability::Status rs, bool zapping, const std::string &problem, const std::string &problemText) {
+            namespace H = ui2::hud;
+            const LiveChannel &c = channel(zapping ? pendingIndex : index);
+            const std::shared_ptr<ImageSet> img = app.images().get(c.icon);      // memory only: no request
+            logo->set(c.name, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
+            ui2::logoGround(logo, img);
+            title->setText(c.name);
+            number->setText(c.num > 0 ? std::to_string(c.num) : "");
+            ui2::show(star, app.library().isFavorite(ContentType::Live, c.id));
+            star->setPosition(H::NAME_X + title->width() + 18, H::NAME_Y + 10);
+            const bool opens = zapping || rs == stability::Status::Opening;
+            const bool fails = !zapping && (rs == stability::Status::Refused || rs == stability::Status::Failed || rs == stability::Status::Reconnecting);
+            const epg::Cache::Entry &e = app.session().guide.get(c.id);
+            const int64_t t = clockx::unixNow();
+            const epg::NowNext nn = !opens && !fails && guideSource(c) != epg::Source::None && e.state == epg::Cache::State::Ready
+                                    ? epg::nowNext(e.programmes, t) : epg::NowNext();
+            const epg::Programme *p = nn.now >= 0 ? &e.programmes[(size_t) nn.now] : nullptr;
+            subtitle->setText(opens ? "" : fails ? problem : p ? p->title : app.session().live.categoryName(c.categoryId));
+            subtitle->setColor(rs == stability::Status::Failed && fails ? theme::danger() : theme::textSecondary());
+            status->setText(fails ? problemText : "");
+            ui2::show(sweep, opens);
+            waiting->setText(!opens ? "" : zapping || !app.playback().started() ? tr("live.switching") : "");
+            ui2::show(progress, p != nullptr);
+            if (p) {
+                progress->setFraction((float) epg::progress(*p, t));
+            }
+            left->setText(p ? tr("live.minutes_left", {std::to_string(epg::minutesLeft(*p, t))}) : "");
+            after->setText(nn.next >= 0 ? tr("live.next") + ":  " + e.programmes[(size_t) nn.next].title : "");
+            const bool waits = !zapping && rs == stability::Status::Buffering;
+            waitingSince = !waits ? -1 : waitingSince < 0 ? app.now() : waitingSince;
+            glass->setShown(waits);
+            if (waits) {
+                const bool manual = !app.settings().get().retryOnStall && !recovery.reason().empty();
+                ui2::fillGlass(glass, app.playback(), app.now() - waitingSince, flow.quiet(app.now()), manual ? tr("live.buffering_manual") : "");
+            }
+            // nothing played yet: the channel's identity instead of a black screen
+            const bool bare = (opens || fails) && !app.playback().started();
+            ui2::show(stage, bare);
+            if (bare) {
+                stage->set(c.name, img);
+            }
+            screens::Hints h;
+            if (fails) {
+                h = {{A::Confirm, tr("player.retry")}, {A::ChannelList, tr("live.channels")}, {A::Back, tr("common.back")}};
+            } else {
+                h = {{A::Tabs, tr("live.channel")}, {A::ChannelList, tr("live.channels")}, {A::Guide, tr("live.guide")},
+                     {A::Favorite, tr("common.favorite")}, {A::Info, tr("player.info")}, {A::Back, tr("common.back")}};
+            }
+            hints->setHints(h);
+            // what goes wrong is said although the band had left
+            if (fails || opens) {
+                lastInput = app.now();
+                if (!overlayVisible) {
+                    setOverlay(true);
+                }
+            }
+        }
+
+        void buildDrawer() {
+            namespace D = ui2::drawer;
+            drawer = ui::box(this, FloatRect(0, 0, D::W, theme::SCREEN_H), theme::surface(), 0);
+            groupsTitle = ui::label(drawer, tr("live.groups"), theme::HEADING, D::PAD, D::TITLE_Y, ui::Weight::SemiBold, theme::textStrong());
+            groupsTitle->setMaxWidth(300);
+            groupList = new ui::ListView(FloatRect(D::X, D::LIST_Y, D::GROUP_LIST_W, 12 * 66 - 4), 62, 4, &groupRows);
+            drawer->add(groupList);
+            channelsTitle = ui::label(drawer, "", theme::HEADING, D::PAD, D::TITLE_Y, ui::Weight::SemiBold, theme::textStrong());
+            channelsTitle->setMaxWidth(440);
+            channelsCount = ui::label(drawer, "", theme::LABEL, 0, D::TITLE_Y + 8, ui::Weight::Regular, theme::textMuted());
+            channelList = new ui::ListView(FloatRect(D::X, D::LIST_Y, D::LIST_W, D::LIST_H), D::ROW, D::ROW_GAP, &channelRows);
+            drawer->add(channelList);
+            channelsEmpty = ui::label(drawer, "", theme::BODY, D::PAD, D::LIST_Y + 30, ui::Weight::Regular, theme::textMuted());
+            channelsEmpty->setMaxWidth(560);
+            drawerHints = new ui::HintBar();
+            drawerHints->setOwner(this);
+            drawer->add(drawerHints);
+            ui2::show(drawer, false);
+            nav.setPageSize(channelList->pageSize());
+        }
+
+        void buildGuide() {
+            namespace D = ui2::drawer;
+            const float x = D::PAD, w = D::GUIDE_TEXT_W;
+            guidePanel = ui::box(this, FloatRect(D::GUIDE_X, 0, D::GUIDE_W, theme::SCREEN_H), theme::surface(), 0);
+            auto *head = ui::label(guidePanel, tr("live.guide"), theme::HEADING, x, D::TITLE_Y, ui::Weight::SemiBold, theme::textStrong());
+            head->setMaxWidth(w);
+            guideLogo = new ui::LogoView(FloatRect(x, D::LIST_Y, ui2::hud::LOGO_W, ui2::hud::LOGO_H), theme::HEADING, 12, 1.25f);
+            guideLogo->setCornersRadius(theme::corner());
+            guidePanel->add(guideLogo);
+            const float tx = x + ui2::hud::LOGO_W + 24;
+            guideName = ui::label(guidePanel, "", theme::BODY, tx, D::LIST_Y + 14, ui::Weight::SemiBold);
+            guideName->setMaxWidth(x + w - tx);
+            guideMeta = ui::label(guidePanel, "", theme::LABEL, tx, D::LIST_Y + 52, ui::Weight::Regular, theme::textSecondary());
+            guideMeta->setMaxWidth(x + w - tx);
+            guideState = ui::label(guidePanel, "", theme::BODY, x, D::GUIDE_Y, ui::Weight::Regular, theme::textSecondary());
+            guideState->setMaxWidth(w);
+            guideState->setMaxLines(2);
+            nowTag = ui::label(guidePanel, tr("live.now"), theme::CAPTION, x, 0, ui::Weight::SemiBold, theme::accentText());
+            nowTime = ui::label(guidePanel, "", theme::LABEL, x, 0, ui::Weight::Regular, theme::textSecondary());
+            nowTime->setMaxWidth(w);
+            nowTitle = ui::label(guidePanel, "", theme::HEADING, x, 0, ui::Weight::SemiBold, theme::textStrong());
+            nowTitle->setMaxWidth(w);
+            nowTitle->setMaxLines(2);
+            nowTrack = ui::box(guidePanel, FloatRect(x, 0, w, 4), theme::progressTrack(), 0);
+            nowFill = ui::box(nowTrack, FloatRect(0, 0, 1, 4), theme::accent(), 0);
+            nowDesc = ui::label(guidePanel, "", theme::LABEL, x, 0, ui::Weight::Regular, theme::textSecondary());
+            nowDesc->setMaxWidth(w);
+            nowDesc->setMaxLines(6);
+            nextTag = ui::label(guidePanel, tr("live.next"), theme::CAPTION, x, 0, ui::Weight::SemiBold, theme::textMuted());
+            for (auto &l: nextLines) {
+                l = ui::label(guidePanel, "", theme::BODY, x, 0);
+                l->setMaxWidth(w);
+            }
+            auto *bar = new ui::HintBar();
+            bar->setOwner(this);
+            bar->setPosition(x, ui2::hints::Y);
+            bar->setSize(w, layout::HINTS_H);
+            bar->setHints({{A::ChannelList, tr("live.channels")}, {A::Back, tr("common.close")}});
+            guidePanel->add(bar);
+            ui2::show(guidePanel, false);
+        }
+
+        // after syncPanels(): where the parts of the drawers stand here
+        void placePanels(bool lists, bool groups, bool guide) {
+            namespace D = ui2::drawer;
+            const double t = app.now();
+            if (lists != drawerShown) {
+                drawerShown = lists;
+                drawerIn.snap(lists ? 0.0f : 1.0f);
+                drawerIn.go(1, t, ui2::PANEL, ui::smoothScrolling());
+            }
+            if (guide != guideShownNow) {
+                guideShownNow = guide;
+                guideIn.snap(guide ? 0.0f : 1.0f);
+                guideIn.go(1, t, ui2::PANEL, ui::smoothScrolling());
+            }
+            const float x = groups ? D::CHANNELS_AT : 0;
+            drawer->setSize(groups ? D::GROUPS_W : D::W, theme::SCREEN_H);
+            channelsTitle->setPosition(x + D::PAD, D::TITLE_Y);
+            channelsCount->setPosition(x + D::PAD + channelsTitle->width() + 18, D::TITLE_Y + 8);
+            channelList->setPosition(x + D::X, D::LIST_Y);
+            channelsEmpty->setPosition(x + D::PAD, D::LIST_Y + 30);
+            drawerHints->setPosition(D::PAD, ui2::hints::Y);
+        }
+
+        ui2::Identity *stage = nullptr;
+        ui::LogoView *logo = nullptr, *guideLogo = nullptr;
+        ui::Label *left = nullptr, *after = nullptr, *number = nullptr, *waiting = nullptr;
+        ui::Pictogram *star = nullptr;
+        ui::ProgressBar *progress = nullptr;
+        ui2::Sweep *sweep = nullptr;
+        ui2::Glass *glass = nullptr;
+        double waitingSince = -1;
+        RectangleShape *clockBand = nullptr;
+        ui2::Appear *bands[2] = {};               // the clock's, the channel's
+        ui2::Glide drawerIn{1}, guideIn{1};
+        bool drawerShown = false, guideShownNow = false;
+        double playsSince = -1;
         const LiveChannel &channel(int i) const {
             return app.session().live.channels()[(size_t) list[(size_t) i]];
         }
@@ -376,7 +526,7 @@ namespace {
             }
             format = plan.first;
             preset = s.stability;
-            recovery.begin(stability::policy(preset), s.retryOnStall, !plan.fallback.empty(), app.now());
+            recovery.begin(POLICY(preset), s.retryOnStall, !plan.fallback.empty(), app.now());
             LOG_I("player", "%s channel %s (%s): format %s%s%s, stability %s, auto-retry %s", first ? "open" : "zap",
                   channel(index).id.c_str(), channel(index).name.c_str(), format.c_str(),
                   plan.fallback.empty() ? "" : " then ", plan.fallback.c_str(), stabilityName(preset),
@@ -398,7 +548,7 @@ namespace {
             linkToken.cancel();
             if (c.isPlaylist()) {
                 pb.setUserAgent(c.userAgent.empty() ? app.session().profile.userAgent : c.userAgent);
-                pb.open(c.url, playlistFormat(c.url));
+                OPEN(pb, c.url, playlistFormat(c.url));
             } else if (app.session().profile.isStalker()) {
                 // a fresh single-use address from the portal for every open
                 pb.prepare("");
@@ -412,18 +562,27 @@ namespace {
                         p.failBeforeOpen(o.message, "create_link failed", true);   // i18n-exempt: technical value
                     } else {
                         p.setUserAgent(o.userAgent);
-                        p.open(o.url, playlistFormat(o.url));
+                        OPEN(p, o.url, playlistFormat(o.url));
                     }
                     refresh(app.now());
                 });
             } else {
                 pb.setUserAgent("");
                 std::string url = xtream::liveUrl(app.session().profile, c.id, format);
-                pb.open(url, format == "ts" ? "MPEG-TS" : "HLS");
+                OPEN(pb, url, format == "ts" ? "MPEG-TS" : "HLS");
             }
             video->resetFrameStats();
             refresh(app.now());
         }
+
+        static Playback::OpenOptions withReceiveBuffer(const std::string &url) {
+            Playback::OpenOptions o;
+            o.extraLoadOptions = receivebuffer::option(url);
+            return o;
+        }
+
+        patience::Flow flow;        // when data last came
+        double flowOpen = patience::NEVER;
 
         // feeds the recovery state machine and performs what it decides
         void supervise(double now) {
@@ -454,6 +613,13 @@ namespace {
                     o.sinceOpen = pb.openSeconds(now);
                     break;
             }
+            // ui2/patience.h
+            if (o.phase == stability::Phase::Opening && o.sinceOpen < flowOpen) {
+                flow.begin(now);
+            }
+            flowOpen = o.phase == stability::Phase::Opening ? o.sinceOpen : patience::NEVER;
+            flow.sample(pb.info().cache.cacheEnd, pb.info().cache.totalBytes, now);
+            o.dataArriving = flow.arriving(now);
             stability::Status before = recovery.status();
             stability::Action action = recovery.update(o, now);
             stability::Status after = recovery.status();
@@ -500,137 +666,41 @@ namespace {
         void setOverlay(bool show) {
             show = show && nav.panel() == livenav::Panel::None;   // a panel open: no channel line under it
             overlayVisible = show;
-            top->setVisibility(show ? Visibility::Visible : Visibility::Hidden);
-            bottom->setVisibility(show ? Visibility::Visible : Visibility::Hidden);
+            for (ui2::Appear *b: bands) {
+                b->setShown(show);
+            }
         }
 
         void refresh(double now) {
             Playback &pb = app.playback();
-            int shown = pendingIndex >= 0 ? pendingIndex : index;
-            const LiveChannel &c = channel(shown);
-            title->setText((c.num > 0 ? std::to_string(c.num) + "   " : std::string()) + c.name);
-            subtitle->setText(app.session().live.categoryName(c.categoryId));
             clock->setText(clockx::localTime());
-            fav->setText(app.library().isFavorite(ContentType::Live, c.id) ? "\xE2\x98\x85 " + tr("common.favorite") : "");
-
-            const StreamInfo &si = pb.info();
             stability::Status rs = recovery.status();
             int secondsLeft = (int) std::ceil(recovery.secondsLeft(now));
             std::string attempt = tr("player.attempt_of", {std::to_string(recovery.attempts()),
                                                            std::to_string(recovery.maxAttempts())});
             bool zapping = pendingIndex >= 0;
 
-            std::string st;
-            if (zapping) {
-                st = tr("live.switching");
-            } else if (rs == stability::Status::Playing) {
-                st = tr("live.live");
-                if (si.height > 0) {
-                    st += "   \xC2\xB7   " + std::to_string(si.height) + "p";
-                }
-                if (!pb.hasAudio()) {
-                    st += "   \xC2\xB7   " + tr("live.no_audio");
-                }
-            } else if (rs == stability::Status::Buffering) {
-                st = tr("player.buffering");
-            } else if (rs == stability::Status::Reconnecting) {
-                st = tr("player.reconnecting");
-            } else if (rs == stability::Status::Refused) {
-                st = tr("live.retrying_in", {std::to_string(secondsLeft)});
-            } else if (rs == stability::Status::Failed) {
-                st = tr("live.unavailable");
-            } else {
-                st = tr("player.opening");
-            }
-            status->setText(st);
-            status->setColor(rs == stability::Status::Failed ? theme::danger() : theme::textPrimary());
-
-            // centre panel: opening (no picture yet), reconnecting, HTTP 403 countdown, failure
-            bool centreShown = !zapping && (rs == stability::Status::Opening || rs == stability::Status::Reconnecting
-                                           || rs == stability::Status::Refused || rs == stability::Status::Failed);
-            centre->setVisibility(centreShown ? Visibility::Visible : Visibility::Hidden);
-            bool spinning = centreShown && (rs == stability::Status::Opening || rs == stability::Status::Reconnecting);
-            spinner->setVisibility(spinning ? Visibility::Visible : Visibility::Hidden);
-            centreHint->setVisibility(spinning ? Visibility::Hidden : Visibility::Visible);
-            centreTitle->setColor(rs == stability::Status::Failed ? theme::danger() : theme::textPrimary());
-            if (spinning) {
-                spinner->tick(now);
-            }
-            if (rs == stability::Status::Opening) {
-                centreTitle->setText(c.name);
-                double secs = pb.openSeconds(now);
-                centreText->setText(secs > 15 ? tr("live.slow_server")
-                                              : format == "ts" ? tr("player.opening") : tr("live.opening_hls"));
-            } else if (rs == stability::Status::Reconnecting) {
-                centreTitle->setText(tr("player.reconnecting"));
-                centreText->setText(secondsLeft > 0 ? tr("player.next_attempt", {std::to_string(secondsLeft), attempt})
+            // why there is no picture, and what happens next (the band says it: refreshBand)
+            std::string problem, problemText;
+            if (rs == stability::Status::Reconnecting) {
+                problem = tr("player.reconnecting");
+                problemText = (secondsLeft > 0 ? tr("player.next_attempt", {std::to_string(secondsLeft), attempt})
                                                     : tr("player.attempt", {attempt}) + (format == "ts" ? "" : "  (HLS)"));
             } else if (rs == stability::Status::Refused) {
-                centreTitle->setText(tr("player.http_403"));
-                centreText->setText(tr("player.retrying_in", {std::to_string(secondsLeft), attempt}));
-                setCentreHints({{A::Confirm, tr("player.retry_now")}, {A::Back, tr("common.cancel")}});
+                problem = tr("player.http_403");
+                problemText = (tr("player.retrying_in", {std::to_string(secondsLeft), attempt}));
             } else if (rs == stability::Status::Failed) {
                 bool stopped = pb.state() == PlaybackState::Error;
-                centreTitle->setText(stopped && !pb.errorMessage().empty() ? pb.errorMessage() : tr("live.unavailable"));
-                centreText->setText(recovery.attempts() > 0 ? tr("player.gave_up", {std::to_string(recovery.attempts())})
+                problem = stopped && !pb.errorMessage().empty() ? pb.errorMessage() : tr("live.unavailable");
+                problemText = (recovery.attempts() > 0 ? tr("player.gave_up", {std::to_string(recovery.attempts())})
                                                             : pb.state() == PlaybackState::Ended
                                                               ? tr("live.ended") : "");
-                setCentreHints({{A::Confirm, tr("player.retry")}, {A::Back, tr("common.back")}});
             }
 
-            // buffering pill over the (frozen) picture
-            bool pillShown = !zapping && rs == stability::Status::Buffering;
-            pill->setVisibility(pillShown ? Visibility::Visible : Visibility::Hidden);
-            if (pillShown) {
-                bool manual = !app.settings().get().retryOnStall && !recovery.reason().empty();
-                pillText->setText(manual ? tr("live.buffering_manual") : tr("player.buffering"));
-                pillSpinner->tick(now);
-            }
-
-            if (guideSpinner->isVisible()) {
-                guideSpinner->tick(now);
-            }
+            refreshBand(rs, zapping, problem, problemText);
             if (info->isVisible()) {
-                {
-                    auto rows = screens::playbackSummary(si, app.playback().audioPlan());
-                    screens::addBufferingRows(rows, app.playback());   // §8.4
-                    infoPanel.set(rows);
-                }
-#ifdef PS4IPTV_ENGINEERING
-                std::string reason = recovery.reasonText();
-                std::vector<std::pair<const char *, std::string>> lines = {
-                        {"info.type", si.format},
-                        {"info.resolution", si.width > 0 ? std::to_string(si.width) + " x " + std::to_string(si.height) : "-"},
-                        {"info.frame_rate", si.fps > 0 ? diag::format("%.2f fps", si.fps) : "-"},
-                        {"info.video_codec", si.videoCodec.empty() ? "-" : si.videoCodec + (si.pixelFormat.empty() ? "" : "  \xC2\xB7  " + si.pixelFormat)
-                                             + (si.convertedForRenderer ? "  \xC2\xB7  " + tr("info.converted_8bit") : "")
-                                             + (si.deinterlace == 0 ? "" : "  \xC2\xB7  " + tr(si.deinterlace == StreamInfo::DEINTERLACE_FIELDS ? "info.deinterlaced_fields" : "info.deinterlaced_frames"))},
-                        {"info.colour", screens::colourInfo(si)},   // NG20
-                        {"info.decoder", screens::decoderInfo(si)},
-                        {"info.enhance", screens::processingInfo()},
-                        {"info.smooth", screens::smoothingInfo(si)},
-                        {"info.smooth_load", screens::smoothingLoad()},
-                        {"info.bitrate", screens::bitrateText(si.videoBitrate)},
-                        {"info.audio_codec", si.audioCodec.empty() ? "-" : si.audioCodec},
-                        {"info.audio", si.sampleRate > 0 ? diag::format("%d Hz, ", si.sampleRate) + tracks::channelsName(si.channels) : "-"},
-                        {"info.output", screens::audioOutputInfo(si, app.playback().audioPlan())},
-                        {"info.buffer", diag::format("%.1f s", si.cacheSeconds)},
-                        {"info.network", si.cacheSpeed > 0 ? tr("torrent.speed", {std::to_string(si.cacheSpeed / 1000) + " " + tr("format.unit_kb")}) : "-"},
-                        {"info.dropped", screens::droppedText(si)},
-                        {"info.stability", tr(stabilityKey(preset))},
-                        {"info.state", tr(statusKey(rs))},
-                        {"info.recovery", std::to_string(recovery.attempts()) + " / " + std::to_string(recovery.maxAttempts())
-                                          + (recovery.fallbackUsed() ? ", " + tr("info.fallback_used") : "")
-                                          + (reason.empty() ? "" : ", " + tr("info.last", {reason}))}};
-                std::string text;
-                for (const auto &l: lines) {
-                    if (!screens::infoLineInEdition(l.first)) {
-                        continue;   // NG25: Lite has no processing lines (it runs none)
-                    }
-                    text += (text.empty() ? "" : "\n") + tr(l.first) + ":  " + l.second;
-                }
-                infoPanel.setDetail(text);   // engineering builds: every counter, beside the viewer's panel
-#endif
+                infoPanel.set(screens::playbackBrief(app.playback()));
+                return;                      // every counter is in the log and in Validation's report
             }
         }
 
@@ -643,8 +713,8 @@ namespace {
 
             C2DObject *createRow(float w, float h) override {
                 Row r;
-                r.bg = new ui::RowFrame(w, h, -1);
-                r.name = ui::label(r.bg, "", theme::LABEL, layout::ROW_PAD, ui::Label::centerOffset(theme::LABEL, h));
+                r.bg = new ui::RowFrame(w, h);
+                r.name = ui::label(r.bg, "", theme::BODY, 40, ui::Label::centerOffset(theme::BODY, h));
                 r.count = ui::label(r.bg, "", theme::CAPTION, 0, ui::Label::centerOffset(theme::CAPTION, h),
                                     ui::Weight::Regular, theme::textMuted());
                 r.count->setAlign(ui::Align::Right, w - 14);
@@ -658,13 +728,16 @@ namespace {
                         continue;
                     }
                     r.count->setText(std::to_string(screen->nav.count(i)));
-                    r.name->setMaxWidth(r.bg->getSize().x - layout::ROW_PAD - r.count->width() - 26);
+                    r.name->setMaxWidth(r.bg->getSize().x - 40.0f - r.count->width() - 26);
                     r.name->setText(screen->nav.name(i));
                     r.name->setWeight(selected ? ui::Weight::SemiBold : ui::Weight::Regular);
+                    if (screen->nav.name(i) == tr("live.all_channels")) {
+                        ui2::orShorter(r.name, r.bg->getSize().x - 40 - r.count->width() - 26, selected, tr("ui2.live.all"));
+                    }
                     r.name->setColor(focused ? theme::textStrong() : selected ? theme::textPrimary()
                                                                               : theme::textSecondary());
                     r.count->setColor(focused ? theme::textSecondary() : theme::textMuted());
-                    r.bg->setState(focused, selected);
+                    r.bg->setState(focused);
                 }
             }
 
@@ -685,21 +758,20 @@ namespace {
             int count() override { return (int) screen->nav.channels().size(); }
 
             C2DObject *createRow(float w, float h) override {
-                namespace O = layout::liveov;
+                namespace D = ui2::drawer;
                 Row r;
-                r.bg = new ui::RowFrame(w, h, O::LOGO_X);
-                r.num = ui::label(r.bg, "", theme::CAPTION, 0, ui::Label::centerOffset(theme::CAPTION, h),
-                                  ui::Weight::Regular, theme::textMuted());
-                r.num->setAlign(ui::Align::Right, O::NUM_W);
-                r.logo = new ui::LogoView(FloatRect(O::LOGO_X, (h - O::LOGO_H) / 2, O::LOGO_W, O::LOGO_H), 20, 4, 1.25f);
-                r.logo->setCornersRadius(theme::RADIUS_SMALL);
+                r.bg = new ui::RowFrame(w, h);
+                r.logo = new ui::LogoView(FloatRect(D::LOGO_X, (h - D::LOGO_H) / 2, D::LOGO_W, D::LOGO_H), 20, 4, 1.25f);
+                r.logo->setCornersRadius(theme::corner());
                 r.bg->add(r.logo);
-                r.name = ui::label(r.bg, "", theme::BODY, O::NAME_X, ui::Label::centerOffset(theme::BODY, h));
-                r.name->setMaxWidth(w - O::NAME_X - O::MARK_W);
-                r.mark = ui::box(r.bg, FloatRect(w - O::MARK_W + 6, (h - 12) / 2, 12, 12), theme::accent(), 6);
-                r.fav = ui::label(r.bg, "", theme::BODY, 0, ui::Label::centerOffset(theme::BODY, h),
-                                  ui::Weight::SemiBold, theme::warning());
-                r.fav->setAlign(ui::Align::Right, w - 14);
+                r.name = ui::label(r.bg, "", theme::BODY, D::NAME_X, 0, ui::Weight::SemiBold);
+                r.on = ui::label(r.bg, "", theme::CAPTION, D::NAME_X, 44, ui::Weight::Regular, theme::textSecondary());
+                r.play = new ui::Pictogram(ui::Pict::Play, 22, theme::accentText());
+                r.play->setPosition(w - 42, (h - 22) / 2);
+                r.bg->add(r.play);
+                r.star = new ui::Pictogram(ui::Pict::StarFilled, 22, theme::accentText());
+                r.star->setPosition(w - 76, (h - 22) / 2);
+                r.bg->add(r.star);
                 rows.push_back(r);
                 return r.bg;
             }
@@ -714,63 +786,35 @@ namespace {
                     }
                     std::shared_ptr<ImageSet> img = screen->app.images().get(c.icon);   // memory only: no request
                     r.logo->set(c.name, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
-                    r.num->setText(c.num > 0 ? std::to_string(c.num) : "");
+                    const std::string show = ui2::onAir(screen->app, c);       // what the session knows; never asked here
+                    const bool star = screen->app.library().isFavorite(ContentType::Live, c.id), plays = ci == screen->nav.playing();
+                    const float room = r.bg->getSize().x - ui2::drawer::NAME_X - (star ? 90 : 56);
+                    ui2::logoGround(r.logo, img);
+                    r.name->setMaxWidth(room);
                     r.name->setText(c.name);
-                    bool playing = ci == screen->nav.playing();
-                    r.name->setWeight(focused || playing ? ui::Weight::SemiBold : ui::Weight::Regular);
-                    r.name->setColor(focused ? theme::textStrong() : playing ? theme::accentText() : theme::textPrimary());
-                    r.num->setColor(focused ? theme::textPrimary() : theme::textMuted());
-                    r.mark->setVisibility(playing ? Visibility::Visible : Visibility::Hidden);
-                    r.fav->setText(screen->app.library().isFavorite(ContentType::Live, c.id) ? "\xE2\x98\x85" : "");
-                    r.bg->setState(focused, selected);
+                    r.name->setColor(focused ? theme::textStrong() : theme::textPrimary());
+                    r.name->setPosition(ui2::drawer::NAME_X, show.empty() ? ui::Label::centerOffset(theme::BODY, r.bg->getSize().y) : 7);
+                    r.on->setMaxWidth(room);
+                    r.on->setText(show);
+                    ui2::show(r.play, plays);
+                    ui2::show(r.star, star);
+                    r.bg->setState(focused);
                 }
             }
 
             struct Row {
                 ui::RowFrame *bg;
-                ui::Label *num;
                 ui::LogoView *logo;
                 ui::Label *name;
-                RectangleShape *mark;
-                ui::Label *fav;
+                ui::Label *on = nullptr;             // what is on
+                ui::Pictogram *play = nullptr, *star = nullptr;
             };
             LivePlayerScreen *screen;
             std::vector<Row> rows;
         };
 
-        // the left panel: the group list (only while it is open) and the channel list
-        void buildDrawer() {
-            namespace O = layout::liveov;
-            drawer = ui::box(this, FloatRect(0, 0, O::DRAWER_W, theme::SCREEN_H), theme::panel(), 0);
-            // a soft right edge instead of a cut into the picture
-            drawerFade = ui::fade(drawer, FloatRect(O::DRAWER_W, 0, O::EDGE_W, theme::SCREEN_H), theme::panel(),
-                                  ui::Edge::Left);
-            groupsTitle = ui::label(drawer, tr("live.groups"), theme::HEADING, O::GROUPS_X, O::TITLE_Y,
-                                    ui::Weight::SemiBold);
-            groupsTitle->setMaxWidth(O::GROUPS_W);
-            groupList = new ui::ListView(FloatRect(O::GROUPS_X, O::LIST_Y, O::GROUPS_W, O::LIST_H), O::ROW_H, O::ROW_GAP,
-                                         &groupRows);
-            drawer->add(groupList);
-            channelsTitle = ui::label(drawer, "", theme::HEADING, O::CH_X, O::TITLE_Y, ui::Weight::SemiBold);
-            channelsTitle->setMaxWidth(O::CH_W);
-            channelsCount = ui::label(drawer, "", theme::LABEL, O::CH_X, O::CONTEXT_Y, ui::Weight::Regular,
-                                      theme::textMuted());
-            channelList = new ui::ListView(FloatRect(O::CH_X, O::LIST_Y, O::CH_W, O::LIST_H), O::ROW_H, O::ROW_GAP,
-                                           &channelRows);
-            drawer->add(channelList);
-            channelsEmpty = ui::label(drawer, "", theme::BODY, O::CH_X, O::LIST_Y + 40, ui::Weight::Regular,
-                                      theme::textMuted());
-            channelsEmpty->setMaxWidth(O::CH_W);
-            drawerHints = new ui::HintBar();
-            drawerHints->setOwner(this);
-            drawer->add(drawerHints);
-            drawer->setVisibility(Visibility::Hidden);
-            nav.setPageSize(channelList->pageSize());
-        }
-
         // shows the panels as the navigation has them
         void syncPanels() {
-            namespace O = layout::liveov;
             livenav::Panel p = nav.panel();
             bool lists = p == livenav::Panel::Channels || p == livenav::Panel::Groups;
             bool groups = p == livenav::Panel::Groups;
@@ -779,16 +823,8 @@ namespace {
             }
             drawer->setVisibility(lists ? Visibility::Visible : Visibility::Hidden);
             if (lists) {
-                float w = groups ? O::DRAWER_W_WITH_GROUPS : O::DRAWER_W;
-                drawer->setSize(w, theme::SCREEN_H);
-                ui::refade(drawerFade, FloatRect(w, 0, O::EDGE_W, theme::SCREEN_H), theme::panel(), ui::Edge::Left);
                 groupsTitle->setVisibility(groups ? Visibility::Visible : Visibility::Hidden);
                 groupList->setVisibility(groups ? Visibility::Visible : Visibility::Hidden);
-                float cx = groups ? O::CH_X_WITH_GROUPS : O::CH_X;
-                channelsTitle->setPosition(cx, O::TITLE_Y);
-                channelsCount->setPosition(cx, O::CONTEXT_Y);
-                channelList->setPosition(cx, O::LIST_Y);
-                channelsEmpty->setPosition(cx, O::LIST_Y + 40);
                 groupList->setFocused(groups);
                 channelList->setFocused(!groups);
                 if (groups) {
@@ -817,8 +853,7 @@ namespace {
                 channelsCount->setText(nav.channels().empty() ? "" : fmt::number((long long) nav.channels().size()));
                 channelsEmpty->setText(nav.channels().empty() ? tr("live.no_channels") : "");
                 // size first: the hint bar picks its compact layout from its width when the hints change
-                drawerHints->setPosition(O::GROUPS_X, layout::HINTS_Y);
-                drawerHints->setSize(w - O::GROUPS_X - O::PAD, layout::HINTS_H);
+                drawerHints->setSize((groups ? ui2::drawer::GROUPS_W : ui2::drawer::W) - 2 * ui2::drawer::PAD, layout::HINTS_H);
                 if (groups) {
                     drawerHints->setHints({{A::Confirm, tr("common.open")}, {A::Back, tr("common.back")}});
                 } else {
@@ -830,6 +865,7 @@ namespace {
                 drawnGroups = false;
             }
             bool guideShown = p == livenav::Panel::Guide;
+            placePanels(lists, groups, guideShown);
             guidePanel->setVisibility(guideShown ? Visibility::Visible : Visibility::Hidden);
             // the technical info would sit under the guide: hidden meanwhile, back after
             info->setVisibility(infoWanted && !guideShown ? Visibility::Visible : Visibility::Hidden);
@@ -839,50 +875,6 @@ namespace {
         }
 
         // ------------------------------------------------------------------ in-player guide
-        void buildGuide() {
-            namespace O = layout::liveov;
-            const float x = O::GUIDE_PAD;
-            const float w = O::GUIDE_TEXT_W;
-            guidePanel = ui::box(this, FloatRect(O::GUIDE_X, 0, O::GUIDE_W, theme::SCREEN_H), theme::panel(), 0);
-            ui::fade(guidePanel, FloatRect(-O::EDGE_W, 0, O::EDGE_W, theme::SCREEN_H), theme::panel(), ui::Edge::Right);
-            guideName = ui::label(guidePanel, "", theme::HEADING, x, O::TITLE_Y, ui::Weight::SemiBold);
-            guideName->setMaxWidth(w);
-            guideMeta = ui::label(guidePanel, "", theme::LABEL, x, O::CONTEXT_Y, ui::Weight::Regular,
-                                  theme::textSecondary());
-            guideMeta->setMaxWidth(w);
-            guideState = ui::label(guidePanel, "", theme::BODY, x, O::LIST_Y + 20, ui::Weight::Regular,
-                                   theme::textMuted());
-            guideState->setMaxWidth(w);
-            guideState->setMaxLines(2);
-            guideSpinner = new ui::Spinner(12);
-            guideSpinner->setPosition(x, O::LIST_Y + 34);
-            guidePanel->add(guideSpinner);
-            nowTag = ui::label(guidePanel, tr("live.now"), theme::CAPTION, x, 0, ui::Weight::SemiBold, theme::accentText());
-            nowTime = ui::label(guidePanel, "", theme::LABEL, x, 0, ui::Weight::Regular, theme::textSecondary());
-            nowTime->setMaxWidth(w);
-            nowTitle = ui::label(guidePanel, "", theme::HEADING, x, 0, ui::Weight::SemiBold);
-            nowTitle->setMaxWidth(w);
-            nowTitle->setMaxLines(2);
-            nowTrack = ui::box(guidePanel, FloatRect(x, 0, w, O::GUIDE_BAR_H), theme::progressTrack(), O::GUIDE_BAR_H / 2);
-            nowFill = ui::box(nowTrack, FloatRect(0, 0, O::GUIDE_BAR_H, O::GUIDE_BAR_H), theme::accent(),
-                              O::GUIDE_BAR_H / 2);
-            nowDesc = ui::label(guidePanel, "", theme::LABEL, x, 0, ui::Weight::Regular, theme::textSecondary());
-            nowDesc->setMaxWidth(w);
-            nowDesc->setMaxLines(7);
-            nextTag = ui::label(guidePanel, tr("live.next"), theme::CAPTION, x, 0, ui::Weight::SemiBold,
-                                theme::accentText());
-            for (auto &l: nextLines) {
-                l = ui::label(guidePanel, "", theme::BODY, x, 0, ui::Weight::Regular);
-                l->setMaxWidth(w);
-            }
-            auto *gh = new ui::HintBar();
-            gh->setOwner(this);
-            gh->setPosition(x, layout::HINTS_Y);
-            gh->setSize(w, layout::HINTS_H);
-            gh->setHints({{A::ChannelList, tr("live.channels")}, {A::Back, tr("common.close")}});
-            guidePanel->add(gh);
-            guidePanel->setVisibility(Visibility::Hidden);
-        }
 
         // where the guide of a channel comes from (None: "no program information" without a request)
         epg::Source guideSource(const LiveChannel &c) const {
@@ -928,10 +920,48 @@ namespace {
             });
         }
 
+        void layoutGuide(const epg::Cache::Entry &e, const epg::NowNext &nn, int64_t now) {
+            namespace D = ui2::drawer;
+            const float x = D::PAD, w = D::GUIDE_TEXT_W;
+            float y = D::GUIDE_Y;
+            if (nn.now >= 0) {
+                const epg::Programme &p = e.programmes[(size_t) nn.now];
+                nowTag->setPosition(x, y);
+                nowTitle->setText(p.title);
+                nowTitle->setPosition(x, y + 32);
+                y += 32 + nowTitle->height() + 16;
+                nowTrack->setPosition(x, y);
+                nowFill->setSize(std::max(1.0f, (float) (w * epg::progress(p, now))), 4);
+                nowTime->setText(clockx::localTimeOf(p.start) + " \xE2\x80\x93 " + clockx::localTimeOf(p.stop) + "  \xC2\xB7  "      // i18n-exempt
+                                 + tr("live.minutes_left", {std::to_string(epg::minutesLeft(p, now))}));
+                nowTime->setPosition(x, y + 16);
+                y += 16 + 32 + 20;
+                nowDesc->setText(p.description);
+                nowDesc->setPosition(x, y);
+                y += p.description.empty() ? 0 : nowDesc->height() + 34;
+                for (C2DObject *o: std::initializer_list<C2DObject *>{nowTag, nowTime, nowTitle, nowTrack}) {
+                    ui2::show(o, true);
+                }
+                ui2::show(nowDesc, !p.description.empty());
+            }
+            if (nn.next >= 0) {
+                nextTag->setPosition(x, y);
+                ui2::show(nextTag, true);
+                y += 32;
+                for (int k = 0; k < 3 && nn.next + k < (int) e.programmes.size(); k++) {
+                    const epg::Programme &p = e.programmes[(size_t) (nn.next + k)];
+                    nextLines[k]->setText(clockx::localTimeOf(p.start) + "   " + p.title);
+                    nextLines[k]->setColor(k == 0 ? theme::textPrimary() : theme::textSecondary());
+                    nextLines[k]->setPosition(x, y);
+                    ui2::show(nextLines[k], true);
+                    y += 46;
+                }
+            }
+        }
+
         // the guide of the channel shown (the zap target while zapping): the programme on air with its time,
         // progress and description, then the next ones - or one clean line when there is nothing to show
         void renderGuide(double t) {
-            namespace O = layout::liveov;
             guideDirty = false;
             lastGuide = t;
             int shownIndex = pendingIndex >= 0 ? pendingIndex : index;
@@ -966,53 +996,12 @@ namespace {
                 }
             }
             guideState->setText(state);
-            guideState->setPosition(loading ? O::GUIDE_PAD + 60 : O::GUIDE_PAD, O::LIST_Y + 20);
-            guideSpinner->setVisibility(loading ? Visibility::Visible : Visibility::Hidden);
-            if (!state.empty()) {
-                return;
+            const std::shared_ptr<ImageSet> img = app.images().get(c.icon);
+            guideLogo->set(c.name, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
+            ui2::logoGround(guideLogo, img);
+            if (state.empty()) {
+                layoutGuide(e, nn, now);
             }
-            // i18n-exempt-begin: times and separators
-            float y = O::LIST_Y + 20;
-            if (nn.now >= 0) {
-                const epg::Programme &p = e.programmes[(size_t) nn.now];
-                nowTag->setPosition(O::GUIDE_PAD, y);
-                y += 36;
-                nowTime->setText(clockx::localTimeOf(p.start) + " \xE2\x80\x93 " + clockx::localTimeOf(p.stop)
-                                 + "   \xC2\xB7   " + tr("live.minutes_left", {std::to_string(epg::minutesLeft(p, now))}));
-                nowTime->setPosition(O::GUIDE_PAD, y);
-                y += 40;
-                nowTitle->setText(p.title);
-                nowTitle->setPosition(O::GUIDE_PAD, y);
-                y += nowTitle->height() + 18;
-                nowTrack->setPosition(O::GUIDE_PAD, y);
-                nowFill->setSize(std::max(O::GUIDE_BAR_H, (float) (O::GUIDE_TEXT_W * epg::progress(p, now))),
-                                 O::GUIDE_BAR_H);
-                y += O::GUIDE_BAR_H + 26;
-                nowDesc->setText(p.description);
-                nowDesc->setPosition(O::GUIDE_PAD, y);
-                if (!p.description.empty()) {
-                    y += nowDesc->height() + 36;
-                }
-                for (C2DObject *o: std::initializer_list<C2DObject *>{nowTag, nowTime, nowTitle, nowTrack}) {
-                    o->setVisibility(Visibility::Visible);
-                }
-                nowDesc->setVisibility(p.description.empty() ? Visibility::Hidden : Visibility::Visible);
-            }
-            if (nn.next >= 0) {
-                nextTag->setPosition(O::GUIDE_PAD, y);
-                nextTag->setVisibility(Visibility::Visible);
-                y += 36;
-                for (int k = 0; k < 3 && nn.next + k < (int) e.programmes.size(); k++) {
-                    const epg::Programme &p = e.programmes[(size_t) (nn.next + k)];
-                    ui::Label *l = nextLines[k];
-                    l->setText(clockx::localTimeOf(p.start) + "   " + p.title);
-                    l->setColor(k == 0 ? theme::textPrimary() : theme::textSecondary());
-                    l->setPosition(O::GUIDE_PAD, y);
-                    l->setVisibility(Visibility::Visible);
-                    y += 46;
-                }
-            }
-            // i18n-exempt-end
         }
 
         std::vector<int> list;
@@ -1022,7 +1011,6 @@ namespace {
         GroupRows groupRows;
         ChannelRows channelRows;
         RectangleShape *drawer = nullptr;
-        RectangleShape *drawerFade = nullptr;
         ui::Label *groupsTitle = nullptr;
         ui::ListView *groupList = nullptr;
         ui::Label *channelsTitle = nullptr;
@@ -1037,7 +1025,6 @@ namespace {
         ui::Label *guideName = nullptr;
         ui::Label *guideMeta = nullptr;
         ui::Label *guideState = nullptr;
-        ui::Spinner *guideSpinner = nullptr;
         ui::Label *nowTag = nullptr;
         ui::Label *nowTime = nullptr;
         ui::Label *nowTitle = nullptr;
@@ -1066,32 +1053,13 @@ namespace {
         VideoTexture *video;
         RectangleShape *top;
         RectangleShape *bottom;
-        RectangleShape *centre;
-        RectangleShape *pill;
         RectangleShape *info;
         ui::Label *title;
         ui::Label *subtitle;
         ui::Label *clock;
-        ui::Label *fav;
         ui::Label *status;
-        ui::Label *centreTitle;
-        ui::Label *centreText;
-        ui::HintBar *centreHint;
 
-        void setCentreHints(const screens::Hints &h) {
-            centreHint->setHints(h);
-            centreHint->setPosition(std::round((CENTRE_W - std::min(CENTRE_W, centreHint->contentWidth())) / 2),
-                                    centreHint->getPosition().y);
-        }
-
-        void onInputDeviceChanged() override {
-            centreHint->setPosition(std::round((CENTRE_W - std::min(CENTRE_W, centreHint->contentWidth())) / 2),
-                                    centreHint->getPosition().y);
-        }
-        ui::Label *pillText;
         screens::InfoPanel infoPanel;
-        ui::Spinner *spinner;
-        ui::Spinner *pillSpinner;
         ui::HintBar *hints;
     };
 }

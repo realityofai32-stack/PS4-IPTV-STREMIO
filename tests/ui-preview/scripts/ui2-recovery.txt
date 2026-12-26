@@ -1,0 +1,21 @@
+# what the player says when a stream dies (session kinds recovery, switch): waiting, reconnecting, the source list
+wait 6
+press r1 2
+wait 4
+press right 1
+wait 0.5
+press x
+wait 3
+press x
+wait 4
+where first
+shot a
+press x
+wait 5
+shot b
+wait 8
+shot c
+wait 8
+shot d
+where last
+quit

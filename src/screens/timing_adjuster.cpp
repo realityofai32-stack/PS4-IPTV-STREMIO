@@ -12,44 +12,35 @@
 #include "common.h"
 #include "../app/player_steps.h"
 
+#include "../ui2/geometry.h"
+
 using namespace c2d;
 
 namespace {
-
-    const float CARD_W = 720;
-    const float PAD = 32;
 
     class TimingAdjusterScreen : public Screen {
     public:
         TimingAdjusterScreen(App &a, const std::string &title, double start, std::function<std::string(double)> fmt,
                              std::function<void(double)> change)
                 : Screen(a, true), model(start), format(std::move(fmt)), onChange(std::move(change)) {
-            const float h = PAD + 56 + 84 + 48 + 20 + 2 * layout::HINTS_H + PAD;
-            const float x = std::round((theme::SCREEN_W - CARD_W) / 2);
-            const float y = std::round((theme::SCREEN_H - h) / 2);
-            auto *card = ui::box(this, FloatRect(x, y, CARD_W, h), theme::panel(), theme::RADIUS_LARGE);
-            card->setOutlineColor(theme::divider());
-            card->setOutlineThickness(1);
-            auto *t = ui::label(card, title, theme::HEADING, PAD, PAD, ui::Weight::SemiBold);
-            t->setMaxWidth(CARD_W - 2 * PAD);
-            value = ui::label(card, "", theme::TITLE, PAD, PAD + 64, ui::Weight::SemiBold, theme::textStrong());
-            value->setMaxWidth(CARD_W - 2 * PAD);
-            value->setAlign(ui::Align::Center, CARD_W - 2 * PAD);
-            auto *help = ui::label(card, tr("subtitle.timing_help"), theme::CAPTION, PAD, PAD + 56 + 84,
-                                   ui::Weight::Regular, theme::textMuted());
-            help->setMaxWidth(CARD_W - 2 * PAD);
-            auto *hints = new ui::HintBar();
-            hints->setOwner(this);
-            hints->setSize(CARD_W - 2 * PAD, layout::HINTS_H);
-            hints->setPosition(PAD, PAD + 56 + 84 + 48 + 20);
-            hints->setHints({{A::Change, tr("subtitle.timing_step")}, {A::Tabs, tr("subtitle.timing_big")}});
-            card->add(hints);
-            auto *hints2 = new ui::HintBar();
-            hints2->setOwner(this);
-            hints2->setSize(CARD_W - 2 * PAD, layout::HINTS_H);
-            hints2->setPosition(PAD, PAD + 56 + 84 + 48 + 20 + layout::HINTS_H);
-            hints2->setHints({{A::Remove, tr("subtitle.timing_zero")}, {A::Confirm, tr("common.close")}});
-            card->add(hints2);
+            // at the bottom, under the subtitles that move
+            auto *panel = ui::box(this, FloatRect(560, 600, 800, 214), theme::surface(), theme::corner());
+            auto *head = ui::label(panel, title, theme::BODY, 40, 26, ui::Weight::SemiBold, theme::textStrong());
+            head->setMaxWidth(420);
+            value = ui::label(panel, "", theme::HEADING, 0, 21, ui::Weight::SemiBold, theme::textStrong());
+            value->setAlign(ui::Align::Right, 760);
+            auto *text = ui::label(panel, tr("subtitle.timing_help"), theme::CAPTION, 40, 74, ui::Weight::Regular, theme::textMuted());
+            text->setMaxWidth(720);
+            const screens::Hints lines[2] = {{{A::Change, tr("subtitle.timing_step")}, {A::Tabs, tr("subtitle.timing_big")}},
+                                             {{A::Remove, tr("subtitle.timing_zero")}, {A::Confirm, tr("common.close")}}};
+            for (int i = 0; i < 2; i++) {
+                auto *bar = new ui::HintBar();
+                bar->setOwner(this);
+                bar->setSize(720, layout::HINTS_H);
+                bar->setPosition(40, 112 + (float) i * 44);
+                bar->setHints(lines[i]);
+                panel->add(bar);
+            }
             show();
         }
 

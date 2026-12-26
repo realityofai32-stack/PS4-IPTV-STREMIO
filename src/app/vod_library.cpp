@@ -12,6 +12,13 @@ VodLibrary::VodLibrary(SourceService &x, std::string dataDir) : xtream(x), dir(s
 
 void VodLibrary::reset() {
     (*epoch)++;
+    for (int i = 0; i < 2; i++) {
+        loading[i].cancel();   // nobody waits for the source before any more: its line is free at once
+        waiting[i].reset();
+        byItself[i] = false;
+    }
+    stopGlance();
+    lastDetailSeconds = 0;
     movieCatalog = std::make_shared<MovieCatalog>();
     seriesCatalog = std::make_shared<SeriesCatalog>();
     movieState = SectionStatus();
@@ -28,6 +35,30 @@ void VodLibrary::reset() {
 void VodLibrary::setOffline(bool offline) {
     offlineMode = offline;
     gen++;
+}
+
+void VodLibrary::setPlaying(bool on) {
+    if (on == playing) {
+        return;
+    }
+    playing = on;
+    if (playing) {
+        stopGlance();
+    }
+    for (const bool movies: {true, false}) {
+        const int i = movies ? 0 : 1;
+        SectionStatus &st = movies ? movieState : seriesState;
+        if (playing && st.refreshing && byItself[i] && waiting[i] != nullptr) {
+            loading[i].cancel();
+            st.refreshing = false;
+            gen++;
+            LOG_I("vod", "%s: the newer list waits until the playback ended", movies ? "movies" : "series");
+        } else if (!playing && waiting[i] != nullptr && !st.refreshing) {
+            const Profile p = *waiting[i];
+            waiting[i].reset();
+            refresh(p, movies, true);
+        }
+    }
 }
 
 void VodLibrary::openMovies(const Profile &profile) {
@@ -74,8 +105,8 @@ void VodLibrary::open(const Profile &profile, bool movies) {
             s.fromCache = true;
             s.savedAt = o.savedAt;
             gen++;
-            if (clockx::unixNow() - o.savedAt > SourceService::refreshAfter(p) && !offlineMode) {
-                refresh(p, movies);   // show the saved list now, newer one in the background
+            if (clockx::unixNow() - o.savedAt > SourceService::refreshAfter(p) * listsAge && !offlineMode) {
+                refresh(p, movies, true);   // show the saved list now, newer one in the background
             }
         } else if (offlineMode) {
             s.status = CatalogStatus::Failed;
@@ -86,13 +117,13 @@ void VodLibrary::open(const Profile &profile, bool movies) {
         }
     };
     if constexpr (std::is_same<Catalog, MovieCatalog>::value) {
-        xtream.loadMovies(profile, dir, sources::Source::Cache, done);
+        loading[0] = xtream.loadMovies(profile, dir, sources::Source::Cache, done);
     } else {
-        xtream.loadSeriesList(profile, dir, sources::Source::Cache, done);
+        loading[1] = xtream.loadSeriesList(profile, dir, sources::Source::Cache, done);
     }
 }
 
-void VodLibrary::refresh(const Profile &profile, bool movies) {
+void VodLibrary::refresh(const Profile &profile, bool movies, bool alone) {
     if (!profile.hasVod()) {
         return;
     }
@@ -111,6 +142,15 @@ void VodLibrary::refresh(const Profile &profile, bool movies) {
         return;
     }
     bool hasData = movies ? !movieCatalog->empty() : !seriesCatalog->empty();
+    const int i = movies ? 0 : 1;
+    byItself[i] = alone && hasData;
+    waiting[i].reset();
+    if (byItself[i] && (playing || !profile.isStalker())) {
+        waiting[i] = std::make_unique<Profile>(profile);   // asked again should a playback stop it
+    }
+    if (byItself[i] && playing) {
+        return;
+    }
     st.refreshing = hasData;
     if (!hasData) {
         st.status = CatalogStatus::Loading;
@@ -125,6 +165,7 @@ void VodLibrary::refresh(const Profile &profile, bool movies) {
         }
         SectionStatus &s = movies ? movieState : seriesState;
         s.refreshing = false;
+        waiting[movies ? 0 : 1].reset();
         s.refreshes++;
         s.lastRefreshOk = ok;
         s.lastRefreshError = ok ? "" : message;
@@ -145,7 +186,7 @@ void VodLibrary::refresh(const Profile &profile, bool movies) {
         return ok;
     };
     if (movies) {
-        xtream.loadMovies(profile, dir, sources::Source::Network,
+        loading[0] = xtream.loadMovies(profile, dir, sources::Source::Network,
                           [this, apply](sources::MoviesOutcome &o) {
                               if (o.ok && apply(true, "", o.savedAt)) {
                                   store(o.catalog);
@@ -155,7 +196,7 @@ void VodLibrary::refresh(const Profile &profile, bool movies) {
                               }
                           });
     } else {
-        xtream.loadSeriesList(profile, dir, sources::Source::Network,
+        loading[1] = xtream.loadSeriesList(profile, dir, sources::Source::Network,
                               [this, apply](sources::SeriesListOutcome &o) {
                                   if (o.ok && apply(true, "", o.savedAt)) {
                                       store(o.catalog);
@@ -263,9 +304,74 @@ void VodLibrary::more(const Profile &profile, bool movies, const sources::PageCu
     }
 }
 
-void VodLibrary::requestMovieInfo(const Profile &profile, const std::string &streamId) {
+template<typename Catalog>
+std::function<void(sources::MoreOutcome<Catalog> &)> VodLibrary::joining(bool movies) {
+    Paging &pg = movies ? moviePaging : seriesPaging;
+    const SectionStatus &st = movies ? movieState : seriesState;
+    if (pg.busy || st.refreshing || st.status != CatalogStatus::Ready) {
+        return nullptr;
+    }
+    pg.busy = true;         // a page read meanwhile would be of the list without them
+    const unsigned version = pg.version;
+    const int myEpoch = *epoch;
+    std::weak_ptr<int> alive = epoch;
+    return [this, alive, myEpoch, movies, version](sources::MoreOutcome<Catalog> &o) {
+        auto e = alive.lock();
+        if (!e || *e != myEpoch) {
+            return;
+        }
+        Paging &p = movies ? moviePaging : seriesPaging;
+        p.busy = false;
+        gen++;
+        if (p.version == version && o.catalog) {
+            store(o.catalog);
+            LOG_I("vod", "%s: %d favorite(s) no list had joined it (%zu in the list)", movies ? "movies" : "series", o.added,
+                  movies ? movieCatalog->size() : seriesCatalog->size());
+        }
+    };
+}
+
+bool VodLibrary::join(std::vector<Movie> titles) {
+    auto done = joining<MovieCatalog>(true);
+    if (done) {
+        xtream.addons().joinMovies(movieCatalog, std::move(titles), done);
+    }
+    return done != nullptr;
+}
+
+bool VodLibrary::join(std::vector<Series> titles) {
+    auto done = joining<SeriesCatalog>(false);
+    if (done) {
+        xtream.addons().joinSeries(seriesCatalog, std::move(titles), done);
+    }
+    return done != nullptr;
+}
+
+void VodLibrary::stopGlance() {
+    if (!glanceKey.empty()) {
+        glanceToken.cancel();       // a cancelled job reports nothing
+        inFlight.erase(glanceKey);
+        glanceKey.clear();
+    }
+}
+
+bool VodLibrary::mayAsk(const std::string &key, bool glance) {
+    if (glanceKey == key) {
+        if (!glance) {
+            glanceKey.clear();      // somebody waits for it now: it is no longer in passing
+        }
+        return false;               // on its way
+    }
+    if (inFlight.count(key) || (glance && playing)) {
+        return false;
+    }
+    stopGlance();                   // of a title nobody looks at any more, or in the way of what is really wanted
+    return true;
+}
+
+void VodLibrary::requestMovieInfo(const Profile &profile, const std::string &streamId, bool glance) {
     std::string key = "m" + streamId;
-    if (streamId.empty() || !profile.hasVod() || movieInfos.contains(streamId) || inFlight.count(key)) {
+    if (streamId.empty() || !profile.hasVod() || movieInfos.contains(streamId) || (offlineMode ? inFlight.count(key) != 0 : !mayAsk(key, glance))) {
         return;
     }
     if (offlineMode) {
@@ -280,13 +386,18 @@ void VodLibrary::requestMovieInfo(const Profile &profile, const std::string &str
     errors.erase(key);
     int myEpoch = *epoch;
     std::weak_ptr<int> alive = epoch;
-    xtream.loadMovieInfo(profile, streamId, [this, alive, myEpoch, key, streamId](
+    const double asked = clockx::monotonic();
+    const CancelToken token = xtream.loadMovieInfo(profile, streamId, [this, alive, myEpoch, key, streamId, asked](
             sources::InfoOutcome<MovieInfo> &o) {
         auto e = alive.lock();
         if (!e || *e != myEpoch) {
             return;
         }
         inFlight.erase(key);
+        if (glanceKey == key) {
+            glanceKey.clear();
+        }
+        lastDetailSeconds = clockx::monotonic() - asked;
         if (o.ok) {
             auto info = std::make_shared<MovieInfo>(std::move(o.info));
             int64_t bytes = (int64_t) (sizeof(MovieInfo) + info->plot.size() + info->cast.size());
@@ -299,6 +410,10 @@ void VodLibrary::requestMovieInfo(const Profile &profile, const std::string &str
         }
         gen++;
     });
+    if (glance) {
+        glanceKey = key;
+        glanceToken = token;
+    }
 }
 
 std::shared_ptr<const MovieInfo> VodLibrary::movieInfo(const std::string &streamId) {
@@ -306,9 +421,9 @@ std::shared_ptr<const MovieInfo> VodLibrary::movieInfo(const std::string &stream
     return v ? *v : nullptr;
 }
 
-void VodLibrary::requestSeriesInfo(const Profile &profile, const std::string &seriesId, bool force) {
+void VodLibrary::requestSeriesInfo(const Profile &profile, const std::string &seriesId, bool force, bool glance) {
     std::string key = "s" + seriesId;
-    if (seriesId.empty() || !profile.hasVod() || inFlight.count(key) || (!force && seriesInfos.contains(seriesId))) {
+    if (seriesId.empty() || !profile.hasVod() || (!force && seriesInfos.contains(seriesId)) || (offlineMode ? inFlight.count(key) != 0 : !mayAsk(key, glance))) {
         return;
     }
     if (offlineMode) {
@@ -323,13 +438,18 @@ void VodLibrary::requestSeriesInfo(const Profile &profile, const std::string &se
     errors.erase(key);
     int myEpoch = *epoch;
     std::weak_ptr<int> alive = epoch;
-    xtream.loadSeriesInfo(profile, seriesId, [this, alive, myEpoch, key, seriesId](
+    const double asked = clockx::monotonic();
+    const CancelToken token = xtream.loadSeriesInfo(profile, seriesId, [this, alive, myEpoch, key, seriesId, asked](
             sources::InfoOutcome<SeriesInfo> &o) {
         auto e = alive.lock();
         if (!e || *e != myEpoch) {
             return;
         }
         inFlight.erase(key);
+        if (glanceKey == key) {
+            glanceKey.clear();
+        }
+        lastDetailSeconds = clockx::monotonic() - asked;
         if (o.ok) {
             auto info = std::make_shared<SeriesInfo>(std::move(o.info));
             int64_t bytes = sizeof(SeriesInfo);
@@ -345,6 +465,10 @@ void VodLibrary::requestSeriesInfo(const Profile &profile, const std::string &se
         }
         gen++;
     });
+    if (glance) {
+        glanceKey = key;
+        glanceToken = token;
+    }
 }
 
 std::shared_ptr<const SeriesInfo> VodLibrary::seriesInfo(const std::string &seriesId) {

@@ -1,0 +1,57 @@
+# favourites, search, downloads and local media
+wait 6
+open favorites
+wait 1.5
+shot favorites
+press r2
+wait 2
+shot favorites-films
+press square
+wait 1
+press o
+wait 0.8
+open search
+wait 1
+shot search
+press down
+press right 2
+press x
+press up
+press right 4
+press x
+wait 2
+shot search-results
+press right 12
+wait 0.8
+press down 2
+wait 1
+shot search-list
+press o
+wait 0.4
+press o
+wait 0.8
+open downloads
+wait 1.5
+shot downloads
+press triangle
+wait 0.4
+press down
+press x
+wait 0.6
+shot downloads-choose
+press o
+wait 0.4
+press r2
+wait 1.2
+shot downloads-done
+press o
+wait 0.8
+open local
+wait 1
+shot local
+press down
+wait 0.5
+press x
+wait 1.5
+shot local-folder
+quit

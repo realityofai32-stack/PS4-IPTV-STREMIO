@@ -178,7 +178,7 @@ namespace dl {
         curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, req.connectTimeoutMs);
         curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
         curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, req.stallTimeoutS);
-        curl_easy_setopt(c, CURLOPT_USERAGENT, userAgent.c_str());
+        curl_easy_setopt(c, CURLOPT_USERAGENT, req.userAgent.empty() ? userAgent.c_str() : req.userAgent.c_str());
         curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, onHeader);
         curl_easy_setopt(c, CURLOPT_HEADERDATA, &ctx);
         curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, onBody);
@@ -198,8 +198,13 @@ namespace dl {
             curl_easy_setopt(c, CURLOPT_RANGE, range.c_str());
             if (!req.ifRange.empty()) {
                 headers = curl_slist_append(headers, ("If-Range: " + req.ifRange).c_str());
-                curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
             }
+        }
+        for (const auto &h: req.headers) {
+            headers = curl_slist_append(headers, h.c_str());
+        }
+        if (headers != nullptr) {
+            curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
         }
 
         CURLcode rc = curl_easy_perform(c);

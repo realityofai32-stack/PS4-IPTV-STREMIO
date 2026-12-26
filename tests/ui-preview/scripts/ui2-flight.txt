@@ -1,0 +1,25 @@
+# a page's picture grows out of the card that opened it, and lands on the card on the way back (PREVIEW_BOOT=1: the
+# loading screen's frames as well)
+wait 6
+press down
+wait 1.5
+press x
+wait 2
+press o
+wait 1
+down x
+wait 0.05
+up x
+shot open-1
+wait 0.04
+shot open-2
+wait 1
+down o
+wait 0.05
+up o
+shot back-1
+wait 0.04
+shot back-2
+wait 0.6
+shot card
+quit

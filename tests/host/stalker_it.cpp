@@ -515,6 +515,75 @@ TEST(stalker_it_xtream_profiles_never_reach_the_portal_code) {
     }
 }
 
+// UI3B: a list's download gives way. The provider's list is one long answer: a source that was left does not keep its line
+// (38.7 s in UI3A's console log), and the newer copy of a list that is shown waits while a stream plays
+TEST(stalker_it_xtream_list_downloads_give_way) {
+    if (!ready()) {
+        return;
+    }
+    Profile x;
+    x.id = "x2";
+    x.type = SourceType::Xtream;
+    x.server = base("xtream");
+    x.username = "exampleuser";
+    x.password = "examplepass";
+    auto ended = [] {
+        std::string all;
+        const json::Value told = control("xtream", "transfers");
+        for (const auto &t: told["ended"].items()) all += t.asString() + " ";
+        return all;
+    };
+    auto asked = [] { return count(control("xtream", "requests"), "", "get_vod_streams"); };
+    auto within = [&](double seconds, const std::function<bool()> &f) { return waitFor(f, seconds); };
+    {   // left while its first list arrives
+        control("xtream", "slow");
+        VodLibrary lib(env().sources, dataDir() + "/");
+        lib.openMovies(x);
+        control("xtream", "reset");
+        CHECK(within(5, [&] { return asked() == 1; }));
+        lib.reset();
+        CHECK(within(3, [&] { return ended() == "stopped "; }));
+        CHECK(lib.movieStatus().status == CatalogStatus::NotLoaded && lib.movies().empty());
+    }
+    control("xtream", "quick");
+    {   // a saved copy, now eight hours old
+        VodLibrary lib(env().sources, dataDir() + "/");
+        lib.openMovies(x);
+        CHECK(waitFor([&] { return lib.movieStatus().status == CatalogStatus::Ready; }));
+        CatalogCache cache(dataDir() + "/");
+        for (const char *n: {"vod_streams", "vod_categories"}) {
+            std::string body;
+            CatalogCache::Meta meta;
+            CHECK(cache.load("x2", n, body, meta) && cache.save("x2", n, body, clockx::unixNow() - 8 * 3600, meta.items));
+        }
+    }
+    {   // a stream starts beside the refresh: stopped, the list stays, and it is asked again after the stream
+        control("xtream", "slow");
+        control("xtream", "reset");
+        VodLibrary lib(env().sources, dataDir() + "/");
+        lib.openMovies(x);
+        CHECK(within(5, [&] { return asked() == 1; }));
+        CHECK(lib.movieStatus().refreshing && lib.movies().size() == 5);
+        lib.setPlaying(true);
+        CHECK(within(3, [&] { return ended() == "stopped "; }));
+        CHECK(!lib.movieStatus().refreshing && lib.movieStatus().status == CatalogStatus::Ready && lib.movies().size() == 5);
+        control("xtream", "quick");
+        within(0.5, [] { return false; });
+        CHECK(asked() == 1 && lib.movieStatus().refreshes == 0);
+        lib.setPlaying(false);
+        CHECK(within(5, [&] { return lib.movieStatus().refreshes == 1; }));
+        CHECK(lib.movieStatus().lastRefreshOk && !lib.movieStatus().fromCache && asked() == 2);
+        lib.setPlaying(true);
+        lib.setPlaying(false);                              // nothing waits any more
+        within(0.3, [] { return false; });
+        CHECK(asked() == 2);
+        lib.setPlaying(true);
+        lib.refreshMovies(x);                               // the viewer's own wish is never held back
+        CHECK(within(5, [&] { return lib.movieStatus().refreshes == 2; }));
+        lib.setPlaying(false);
+    }
+}
+
 // regression: Xtream Movies / Series / series info / next episode through the facade and VodLibrary, Xtream URLs
 TEST(stalker_it_xtream_catalogs_and_next_episode_unchanged) {
     if (!ready()) {
@@ -554,6 +623,41 @@ TEST(stalker_it_xtream_catalogs_and_next_episode_unchanged) {
     for (const auto &r: log["requests"].items()) {
         CHECK(r["path"].asString() == "/player_api.php");
     }
+}
+
+// UI7: details asked for in passing: one at a time, stopped by a newer one, by what the viewer opens and by a stream
+TEST(stalker_it_details_in_passing_never_pile_up) {
+    if (!ready()) {
+        return;
+    }
+    Profile x;
+    x.id = "x1";
+    x.type = SourceType::Xtream;
+    x.server = base("xtream");
+    x.username = "exampleuser";
+    x.password = "examplepass";
+    VodLibrary lib(env().sources, dataDir() + "/");
+    lib.requestSeriesInfo(x, "slow1", false, true);
+    CHECK(lib.glancing() && lib.asking("sslow1"));
+    lib.requestSeriesInfo(x, "slow2", false, true);              // the focus went on
+    CHECK(!lib.asking("sslow1") && lib.asking("sslow2"));
+    lib.requestSeriesInfo(x, "slow2");                           // that one is opened: it is wanted now
+    CHECK(!lib.glancing() && lib.asking("sslow2"));
+    lib.requestMovieInfo(x, "slow3", true);
+    CHECK(lib.glancing() && lib.asking("mslow3") && lib.asking("sslow2"));
+    lib.setPlaying(true);                                        // a stream opens
+    CHECK(!lib.glancing() && !lib.asking("mslow3") && lib.asking("sslow2"));
+    lib.requestMovieInfo(x, "slow3", true);
+    CHECK(!lib.asking("mslow3"));                                // nothing in passing beside it
+    lib.requestSeriesInfo(x, "70");                              // what is wanted is asked for as ever
+    CHECK(waitFor([&] { return lib.seriesInfo("70") != nullptr; }));
+    lib.setPlaying(false);
+    lib.requestSeriesInfo(x, "slow4", false, true);
+    lib.requestSeriesInfo(x, "slow5");                           // opened: the other one makes room
+    CHECK(!lib.asking("sslow4") && lib.asking("sslow5"));
+    CHECK(waitFor([&] { return !lib.asking("sslow2") && !lib.asking("sslow5"); }));
+    CHECK(lib.detailSeconds() > 0.3);                            // how much a glance costs here
+    CHECK(lib.detailError("sslow1").empty() && lib.detailError("mslow3").empty());   // stopped, not failed
 }
 
 // last: nothing identifying reached the log file

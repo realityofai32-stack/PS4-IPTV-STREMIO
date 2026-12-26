@@ -3,11 +3,14 @@
 // V7's settings and sources, the originals only read) and the HDR output setting. The picture itself: tests/native-lab,
 // tests/ui-preview/compare_native.py, and the whole player in tests/native-lab/simconsole.
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
 #include "check.h"
 #include "../../src/native/first_start.h"
+#include "../../src/native/steady.h"
 #include "../../src/platform/fs.h"
 #include "../../src/player/colour_plan.h"
 #include "../../src/storage/settings_store.h"
@@ -163,6 +166,86 @@ namespace {
         CHECK(text.find("hdrOutput") == std::string::npos);
     }
 #endif
+}
+
+// A video at its own rate on a screen: which refresh each picture appears at. Matroska's times (whole milliseconds), a
+// clock that wanders a little, and a presenter that hands a picture over at its time.
+namespace {
+    struct Rhythm { int uneven = 0, moved = 0; double furthest = 0; };
+
+    // start: where in a refresh the video begins (0 - 1)
+    Rhythm rhythm(double fps, double hz, double start, bool steady, bool rounded = true, double jitter = 0.0004) {
+        native::SteadyRhythm keeper;
+        Rhythm r;
+        const double period = 1 / hz, base = 100;
+        unsigned seed = 7;
+        int64_t last = -1, lastStep = -1, stepBefore = -1;
+        const int repeat = std::fabs(hz / fps - std::round(hz / fps)) < 0.02 ? 1 : 2;   // 2:2 or 2:3
+        for (int i = 0; i < 900; i++) {
+            seed = seed * 1103515245u + 12345u;
+            const double wander = ((seed >> 16) % 2001 / 1000.0 - 1) * jitter;
+            double t = i / fps;
+            if (rounded) t = std::round(t * 1000) / 1000;
+            const double until = base + start * period + t + wander;
+            // the presenter looks two refreshes earlier
+            const double look = until - 2 * period;
+            const auto count = (uint64_t) std::floor((look - base) / period + 1000);
+            const double blank = base + ((double) count - 1000) * period;
+            const double at = steady ? keeper.adjust(until, blank, count, period) : until;
+            r.furthest = std::max(r.furthest, std::fabs(at - until));
+            const auto shown = (int64_t) std::floor((at - base) / period + 1000) + 1;
+            keeper.shown((uint64_t) shown);
+            if (last >= 0) {
+                const int64_t step = shown - last;
+                const bool even = repeat == 1 ? lastStep < 0 || step == lastStep : stepBefore < 0 || step == stepBefore;
+                r.uneven += !even;
+                stepBefore = lastStep;
+                lastStep = step;
+            }
+            last = shown;
+        }
+        r.moved = (int) keeper.count();
+        return r;
+    }
+}
+
+TEST(native_rhythm_close_to_a_refresh) {
+    const double screen = 60000 / 1001.0;
+    int before = 0, after = 0;
+    for (double fps: {30000 / 1001.0, 24000 / 1001.0}) {
+        for (int k = 0; k < 100; k++) {
+            const Rhythm was = rhythm(fps, screen, k / 100.0, false), is = rhythm(fps, screen, k / 100.0, true);
+            before += was.uneven;
+            after += is.uneven;
+            CHECK(is.uneven <= was.uneven);
+            CHECK(is.uneven <= 4);
+            CHECK(is.furthest <= native::SteadyRhythm::BAND + native::SteadyRhythm::BEFORE + 1e-9);
+        }
+    }
+    CHECK(before > 1000);       // the fault is in the model
+    CHECK(after * 50 < before);
+    CHECK(rhythm(25, 50, 0.999, false).uneven > 50);
+    CHECK(rhythm(25, 50, 0.999, true).uneven <= 2);
+}
+
+TEST(native_rhythm_leaves_the_rest_alone) {
+    const double screen = 60000 / 1001.0;
+    for (int k = 0; k < 50; k++) {
+        CHECK_EQ(rhythm(screen, screen, k / 50.0, true).moved, 0);     // motion smoothing: a picture for every refresh
+        CHECK_EQ(rhythm(50, screen, k / 50.0, true).moved, 0);
+        CHECK_EQ(rhythm(25, screen, k / 50.0, true).moved, 0);         // no rhythm of whole refreshes
+    }
+    native::SteadyRhythm r;
+    const double p = 1 / screen;
+    CHECK_EQ(r.adjust(0, 100, 5, p), 0.0);              // untimed
+    r.shown(6);
+    CHECK_EQ(r.adjust(100.0001, 0, 5, p), 100.0001);    // the refresh is not known
+    CHECK_EQ(r.adjust(100.0001, 100, 5, 0), 100.0001);  // nor how long it is
+    r.shown(6);
+    CHECK_EQ(r.adjust(130.0001, 130, 1900, p), 130.0001);   // after a pause or a seek: a new start
+    r.shown(1901);
+    r.reset();
+    CHECK_EQ(r.adjust(130.0001 + 2 * p, 130, 1900, p), 130.0001 + 2 * p);
 }
 
 TEST(native_direct_plan) { testDirect(); }

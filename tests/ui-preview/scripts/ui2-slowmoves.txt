@@ -1,0 +1,20 @@
+# one press after a rest in the films' grid: pictures one after the other while the rows glide
+wait 5
+press r1
+wait 0.5
+press r1
+wait 0.5
+press r1
+wait 2
+press down
+wait 1.5
+press down
+wait 0.03
+shot a
+wait 0.03
+shot b
+wait 0.03
+shot c
+wait 0.5
+shot d
+quit

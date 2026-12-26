@@ -3,7 +3,7 @@
 // processor's Selection (enhance/selection.cpp) on. Plain C: OpenCL C and C++ include it. selection.cpp checks that
 // its own values are these.
 //
-// A picture's choice runs in eight programs, each reading what the ones before wrote (enhance::Selection::choose()):
+// A picture's choice runs in these programs, each reading what the ones before wrote (enhance::Selection::choose()):
 //   selBounds  for each of the four fields, each row of source blocks and each tile of SL_TILE of them: the least and
 //              the most a path moves (where they can land); NATIVE5-FIX1: also for each whole row
 //   selGather  every path that crosses an output block, in the processor's order (gather()). NATIVE5-FIX1: only the
@@ -11,8 +11,9 @@
 //   selRing    blocks no path crosses take the candidates of the nearest blocks that have some
 //   selCosts   each candidate's cost (costs())
 //   selSweep   one Jacobi sweep of smoothness (sweeps()), then the graphics rule
-//   selBad     blocks whose samples do not match (trusting())
-//   selTrust   the share of bad blocks around each block: its trust, and the drawing's block words (paint.cl FINE5)
+//   selMend    UI5: a hole in an object's movement takes the movement around it (mend())
+//   selBad     blocks whose samples do not match, and (UI5) blocks whose neighbours move differently (trusting())
+//   selTrust   the share of such blocks around each block: its trust, and the drawing's block words (paint.cl FINE5)
 //   selRows    the uncertain blocks of each row (choose()'s result)
 //
 // Memory (32-bit words unless said otherwise). N = columns x rows of 8x8 blocks, NA = activity points.
@@ -22,7 +23,8 @@
 //         (rows), bounds (4 x rows x tiles x 4: least x, most x, least y, most y), row bounds (4 x rows x 4, the
 //         same for each whole row; NATIVE5-FIX1), then bytes: candidate modes
 //         (N x SL_K), on top (N x SL_K), counts after gather, counts after selRing (N each), modes before / after the
-//         sweep (N each), bad, trust (N each)
+//         sweep (N each), bad, trust (N each). UI5: selMend writes the mended choice and modes where the ones before
+//         the sweep were (nothing reads those any more)
 
 #ifndef PS4IPTV_PLAYER_GPU_SELECT_LAYOUT_H
 #define PS4IPTV_PLAYER_GPU_SELECT_LAYOUT_H
@@ -44,6 +46,21 @@
 #define SL_TRUST_TO 40
 #define SL_TRUST_RADIUS 3
 #define SL_HOLD_LONG 8
+// UI5, measured on real film and sport clips (tests/v7-film): selMend and the loose blocks of selBad / selTrust
+#define SL_MEND_RADIUS 3           // blocks around that have a say
+#define SL_MEND_NEAR 8             // half pixels (|dx| + |dy|): the same movement
+#define SL_MEND_LEAST 16           // this many of them must move so, and SL_MEND_RATIO times as many as move as the block
+#define SL_MEND_RATIO 2
+#define SL_MEND_WORSE 16           // per pixel: the new movement may match this much worse than the block's own
+#define SL_MEND_ONE 12             // ... and at most this for a block drawn from one picture
+#define SL_MEND_GOOD 20            // ... and never worse than this
+#define SL_LOOSE_NEAR 10           // half pixels: a neighbour that moves otherwise
+#define SL_LOOSE_OTHERS 3          // more than this many of them: the block is loose
+#define SL_LOOSE_FROM 30           // % of loose blocks around: trust fades from full to none
+#define SL_LOOSE_TO 55
+#define SL_LOOSE_BAD 8             // % of bad blocks around from which the loose ones count (a turning sign has none)
+#define SL_IS_BAD 1                // the byte of selBad
+#define SL_IS_LOOSE 2
 #define SL_RINGS 12                // rings 1 .. SL_RINGS - 1 searched for candidates
 #define SL_TILE 16                 // source blocks of a tile of bounds
 #define SL_RING_MARK 128           // a count of a block that took its candidates from a ring

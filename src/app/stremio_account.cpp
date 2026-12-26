@@ -42,7 +42,7 @@ namespace {
         http::Request req;
         req.url = url;
         req.cancel = token.shared();
-        req.connectTimeoutMs = 10000;
+        req.connectTimeoutMs = 15000;
         req.totalTimeoutMs = timeoutMs;
         req.maxBytes = MAX_ANSWER;
         if (body != nullptr) {
@@ -263,7 +263,7 @@ CancelToken StremioAccount::linkCreate(std::function<void(const LinkOutcome &)> 
     auto out = std::make_shared<LinkOutcome>();
     stremio_api::Endpoints e = ends;
     return jobs.submit(JobPriority::High, "stremio link", [out, e](const CancelToken &token) {
-        Answer a = call(stremio_api::linkCreateUrl(e), nullptr, token, 15000);
+        Answer a = call(stremio_api::linkCreateUrl(e), nullptr, token, 45000);
         if (a.kind == Answer::Kind::Ok && stremio_api::parseLinkCreate(a.result, out->code, e.link)) {
             out->ok = true;
             return;
@@ -279,7 +279,7 @@ CancelToken StremioAccount::linkRead(const std::string &code, std::function<void
     auto out = std::make_shared<ReadOutcome>();
     stremio_api::Endpoints e = ends;
     return jobs.submit(JobPriority::Normal, "stremio link read", [out, e, code](const CancelToken &token) {
-        Answer a = call(stremio_api::linkReadUrl(e, code), nullptr, token, 15000);
+        Answer a = call(stremio_api::linkReadUrl(e, code), nullptr, token, 45000);
         if (a.kind == Answer::Kind::Ok && stremio_api::parseLinkRead(a.result, out->key)) {
             out->state = ReadOutcome::State::Linked;
             redact::addSecret(out->key);
@@ -302,7 +302,7 @@ CancelToken StremioAccount::login(const std::string &email, const std::string &p
     redact::addSecret(email);
     return jobs.submit(JobPriority::High, "stremio login", [out, e, email, password](const CancelToken &token) {
         std::string body = stremio_api::loginBody(email, password);
-        Answer a = call(stremio_api::methodUrl(e, "login"), &body, token, 20000);
+        Answer a = call(stremio_api::methodUrl(e, "login"), &body, token, 45000);
         if (a.kind == Answer::Kind::Ok && stremio_api::parseAuth(a.result, out->key, out->email)) {
             out->ok = true;
             redact::addSecret(out->key);
@@ -338,7 +338,7 @@ CancelToken StremioAccount::sync(const std::string &key, std::function<void(cons
         };
         // 1. who the account is (NATIVE6: before anything is sent to it)
         std::string body = stremio_api::keyBody("GetUser", key);
-        Answer user = call(stremio_api::methodUrl(e, "getUser"), &body, token, 20000);
+        Answer user = call(stremio_api::methodUrl(e, "getUser"), &body, token, 45000);
         if (token.canceled()) {
             return;
         }
@@ -362,7 +362,7 @@ CancelToken StremioAccount::sync(const std::string &key, std::function<void(cons
                 ids.push_back(i.id);
             }
             body = stremio_api::datastoreGetBody(key, ids, false);
-            Answer theirs = call(stremio_api::methodUrl(e, "datastoreGet"), &body, token, 30000);
+            Answer theirs = call(stremio_api::methodUrl(e, "datastoreGet"), &body, token, 60000);
             if (token.canceled()) {
                 return;
             }
@@ -383,7 +383,7 @@ CancelToken StremioAccount::sync(const std::string &key, std::function<void(cons
         }
         if (!sending.empty()) {
             body = stremio_api::datastorePutBody(key, sending);
-            Answer a = call(stremio_api::methodUrl(e, "datastorePut"), &body, token, 30000);
+            Answer a = call(stremio_api::methodUrl(e, "datastorePut"), &body, token, 60000);
             if (token.canceled()) {
                 return;
             }
@@ -399,7 +399,7 @@ CancelToken StremioAccount::sync(const std::string &key, std::function<void(cons
         }
         // 3. its add-ons
         body = stremio_api::collectionGetBody(key);
-        Answer col = call(stremio_api::methodUrl(e, "addonCollectionGet"), &body, token, 30000);
+        Answer col = call(stremio_api::methodUrl(e, "addonCollectionGet"), &body, token, 60000);
         if (token.canceled()) {
             return;
         }
@@ -409,7 +409,7 @@ CancelToken StremioAccount::sync(const std::string &key, std::function<void(cons
         }
         // 4. its library (stremio-core's sign-in: the whole collection)
         body = stremio_api::datastoreGetBody(key, {}, true);
-        Answer lib = call(stremio_api::methodUrl(e, "datastoreGet"), &body, token, 60000);
+        Answer lib = call(stremio_api::methodUrl(e, "datastoreGet"), &body, token, 120000);
         if (token.canceled()) {
             return;
         }
@@ -502,7 +502,7 @@ void StremioAccount::signOut(Profile &profile) {
         stremio_api::Endpoints e = ends;
         jobs.submit(JobPriority::Normal, "stremio logout", [e, key](const CancelToken &token) {
             std::string body = stremio_api::keyBody("Logout", key);
-            Answer a = call(stremio_api::methodUrl(e, "logout"), &body, token, 15000);
+            Answer a = call(stremio_api::methodUrl(e, "logout"), &body, token, 45000);
             LOG_I("stremio", "signed out at Stremio (%s)", kindName(a));
         }, []() {});
     }
@@ -535,8 +535,8 @@ CancelToken StremioAccount::readManifest(const std::string &input, std::function
         http::Request req;
         req.url = url;
         req.cancel = token.shared();
-        req.connectTimeoutMs = 10000;
-        req.totalTimeoutMs = 20000;
+        req.connectTimeoutMs = 15000;
+        req.totalTimeoutMs = 45000;
         req.maxBytes = 4u << 20;
         http::Response r = http::get(req);
         out->url = url;
@@ -695,6 +695,23 @@ void StremioAccount::favorite(const Title &title, bool inFavorites) {
     flush();
 }
 
+void StremioAccount::complete(const std::string &id, const std::string &name, const std::string &poster) {
+    const stremio_api::LibraryItem *before = hubData.item(id);
+    if (sessionKey.empty() || before == nullptr || !before->name.empty() || name.empty()) {
+        return;
+    }
+    stremio_api::LibraryItem item = *before;
+    item.name = name;
+    if (item.poster.empty()) {
+        item.poster = poster;
+    }
+    item.mtimeMs = nowMs();
+    hubData.putItem(item);
+    save();
+    flush();
+    LOG_I("stremio", "library: a title saved without its name has it now");
+}
+
 void StremioAccount::flush() {
     push(hubData.pendingItems());
 }
@@ -716,7 +733,7 @@ void StremioAccount::push(std::vector<stremio_api::LibraryItem> items) {
     std::weak_ptr<bool> life = alive;
     jobs.submit(JobPriority::Normal, "stremio library", [ok, gone, items, key, e](const CancelToken &token) {
         std::string body = stremio_api::datastorePutBody(key, items);
-        Answer a = call(stremio_api::methodUrl(e, "datastorePut"), &body, token, 30000);
+        Answer a = call(stremio_api::methodUrl(e, "datastorePut"), &body, token, 60000);
         *ok = a.kind == Answer::Kind::Ok;
         *gone = a.kind == Answer::Kind::ApiError && stremio_api::sessionGone(a.error);
         LOG_I("stremio", "library: %zu item(s) sent (%s)", items.size(), kindName(a));

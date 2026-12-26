@@ -29,13 +29,11 @@
 #include "../platform/log.h"
 #include "../storage/catalog_cache.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 
 namespace {
-
-    namespace L = layout::downloads;
-
-    const float ROW_H = 96;
 
     std::string playlistsDir() {
         return m3u::LOCAL_PLAYLIST_DIR;
@@ -187,10 +185,12 @@ namespace {
             }
             ui::background(this);
             title = screens::header(this, pl.title.empty() ? tr("playlists.title") : pl.title, "", screens::Section::Settings);
-            context = new screens::HeaderContext(this, title);
-            list = new ui::ListView(FloatRect(theme::SAFE_X, L::LIST_Y, theme::CONTENT_W, L::LIST_H), ROW_H, 4, this);
+            context = new screens::HeaderContext(this);
+            namespace M = ui2::manage;
+            list = new ui::ListView(FloatRect(M::X, M::Y, theme::CONTENT_W + 22, M::H), M::ROW, M::ROW_GAP, this);
             add(list);
-            empty = new ui::EmptyState(FloatRect(theme::SAFE_X, L::LIST_Y, theme::CONTENT_W, 420));
+            empty = new ui::EmptyState(FloatRect(M::X, 360, theme::CONTENT_W, 300));
+            empty->setIcon(ui::Pict::List);
             add(empty);
             hints = screens::hintBar(this, {});
             refreshAll(0);
@@ -201,34 +201,14 @@ namespace {
         int count() override { return (int) pl.entries.size(); }
 
         C2DObject *createRow(float w, float h) override {
-            Row r;
-            r.bg = new ui::RowFrame(w, h, 0);
-            r.number = ui::label(r.bg, "", theme::LABEL, 28, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::SemiBold,
-                                 theme::accentText());
-            r.name = ui::label(r.bg, "", theme::BODY, 110, ui::Label::centerOffset(theme::BODY, h));
-            r.name->setMaxWidth(w - 110 - 520);
-            r.meta = ui::label(r.bg, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::Regular,
-                               theme::textSecondary());
-            r.meta->setAlign(ui::Align::Right, w - 28);
-            r.meta->setMaxWidth(480);
-            views.push_back(r);
-            return r.bg;
+            return new ui2::ManageRow(w, h);
         }
 
         void bindRow(C2DObject *obj, int i, bool, bool focused) override {
-            for (auto &v: views) {
-                if (v.bg != obj) {
-                    continue;
-                }
-                const userpl::Entry &e = pl.entries[(size_t) i];
-                bool held = moving && focused;
-                v.number->setText(held ? "\xE2\x86\x95" : std::to_string(i + 1));   // ↕ on the entry being moved
-                v.name->setText(e.name);
-                v.name->setColor(focused ? theme::textStrong() : theme::textPrimary());
-                v.name->setWeight(focused ? ui::Weight::SemiBold : ui::Weight::Regular);
-                v.meta->setText(m3u::displayUrl(e.url));
-                v.bg->setState(focused, held);
-            }
+            const userpl::Entry &e = pl.entries[(size_t) i];
+            const bool held = moving && focused;
+            static_cast<ui2::ManageRow *>(obj)->set(ui::Pict::None, (held ? "\xE2\x86\x95  " : std::to_string(i + 1) + "   ") + e.name,
+                                                    m3u::displayUrl(e.url), "", focused);
         }
 
         void handleInput(const InputEvent &e) override {
@@ -467,11 +447,13 @@ namespace {
     public:
         explicit MyPlaylistsScreen(App &a) : Screen(a) {
             ui::background(this);
-            ui::Label *title = screens::header(this, tr("playlists.title"), "", screens::Section::Settings);
-            context = new screens::HeaderContext(this, title);
-            list = new ui::ListView(FloatRect(theme::SAFE_X, L::LIST_Y, theme::CONTENT_W, L::LIST_H), ROW_H, 4, this);
+            screens::header(this, tr("playlists.title"), "", screens::Section::Settings);
+            context = new screens::HeaderContext(this);
+            namespace M = ui2::manage;
+            list = new ui::ListView(FloatRect(M::X, M::Y, theme::CONTENT_W + 22, M::H), M::ROW, M::ROW_GAP, this);
             add(list);
-            empty = new ui::EmptyState(FloatRect(theme::SAFE_X, L::LIST_Y, theme::CONTENT_W, 420));
+            empty = new ui::EmptyState(FloatRect(M::X, 360, theme::CONTENT_W, 300));
+            empty->setIcon(ui::Pict::List);
             add(empty);
             hints = screens::hintBar(this, {});
             load(0);
@@ -486,36 +468,17 @@ namespace {
         int count() override { return (int) items.size(); }
 
         C2DObject *createRow(float w, float h) override {
-            Row r;
-            r.bg = new ui::RowFrame(w, h, 0);
-            r.kind = ui::label(r.bg, "M3U", theme::LABEL, 28, ui::Label::centerOffset(theme::LABEL, h),   // i18n-exempt
-                               ui::Weight::SemiBold, theme::accentText());
-            r.name = ui::label(r.bg, "", theme::BODY, 150, ui::Label::centerOffset(theme::BODY, h));
-            r.name->setMaxWidth(w - 150 - 460);
-            r.meta = ui::label(r.bg, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::Regular,
-                               theme::textSecondary());
-            r.meta->setAlign(ui::Align::Right, w - 28);
-            r.meta->setMaxWidth(420);
-            views.push_back(r);
-            return r.bg;
+            return new ui2::ManageRow(w, h);
         }
 
         void bindRow(C2DObject *obj, int i, bool, bool focused) override {
-            for (auto &v: views) {
-                if (v.bg != obj) {
-                    continue;
-                }
-                const userpl::Summary &s = items[(size_t) i];
-                bool held = moving && focused;
-                v.kind->setText(held ? "\xE2\x86\x95" : "M3U");   // i18n-exempt: ↕ on the playlist being moved
-                v.name->setText(s.title);
-                v.name->setColor(focused ? theme::textStrong() : theme::textPrimary());
-                v.name->setWeight(focused ? ui::Weight::SemiBold : ui::Weight::Regular);
-                v.meta->setText(!s.editable ? tr("playlists.source_only")
-                                            : tr(shown(s) ? "playlists.in_live" : "playlists.not_in_live")
-                                              + "  \xC2\xB7  " + entriesText(s.entries));
-                v.bg->setState(focused, held);
-            }
+            const userpl::Summary &s = items[(size_t) i];
+            auto *row = static_cast<ui2::ManageRow *>(obj);
+            const bool on = s.editable && shown(s);
+            row->set(ui::Pict::None, (moving && focused ? "\xE2\x86\x95  " : "") + s.title,
+                     s.editable ? entriesText(s.entries) : tr("playlists.source_only"),
+                     s.editable ? tr(on ? "playlists.in_live" : "playlists.not_in_live") : "", focused);
+            row->setStateColor(on ? theme::accentText() : theme::textMuted());
         }
 
         void handleInput(const InputEvent &e) override {

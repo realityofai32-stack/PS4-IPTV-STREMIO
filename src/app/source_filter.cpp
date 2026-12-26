@@ -1,4 +1,5 @@
 #include "source_filter.h"
+#include "stream_texts.h"
 
 #include <algorithm>
 
@@ -16,7 +17,7 @@ namespace sourcefilter {
     }
 
     Facts factsOf(const sources::StreamOption &option, const streamchoice::Context &context) {
-        const quality::Advertised a = quality::parse(option.name, option.description, option.filename);
+        const quality::Advertised a = streamtexts::parse(option.name, option.description, option.filename);
         const streamfacts::Check *check = nullptr;
         if (context.checks != nullptr) {
             auto it = context.checks->find(option.url);

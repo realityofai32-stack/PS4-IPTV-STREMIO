@@ -126,10 +126,11 @@ def main():
     # renderer are there
     for name, what in (("HwdecTestScreen", "the hardware decoder test screen"), ("TextTestScreen", "the text test screen"),
                        ("DownloadDiagnostics", "the download diagnostics screen"), ("N5bench", "a bench"),
-                       ("ConsoleTest", "the Validation suite"), ("9InfoPanel9setDetail", "the engineering info column")):
+                       ("ConsoleTest", "the Validation suite"),
+                       ("_ZN3ui27Measure", "the interface measurement"), ("9InfoPanel9setDetail", "the engineering info column")):
         found = sorted(d for d in defined if name in d)
         require(not found, f"{what} is in a release package: {found[:2]}")
-    for name in ("_ZN7screens9InfoPanel3setE", "_ZN7screens15playbackSummaryE", "_ZN9subrender8Renderer6renderE"):
+    for name in ("_ZN7screens9InfoPanel3setE", "_ZN9subrender8Renderer6renderE"):
         require(any(d.startswith(name) for d in defined), f"{name}... missing from the executable")
     # NG27: Stremio torrents are core (both editions): V7's BitTorrent engine (libtorrent), its libmpv reader and the
     # torrent download job are linked, with the peer-to-peer notice and the torrent settings
@@ -156,8 +157,23 @@ def main():
     for name in ("_ZN12sourceswitch7entriesE", "_ZN7screens18makeSourceSwitcherE"):
         require(any(d.startswith(name) for d in defined), f"{name}... (NG28-FIX1: the source selector) missing from the executable")
     require(all(m in self_bytes for m in (b"source-switcher\0", b"switch.title\0", b"connect.back_to\0",
-                                          b"session pacing (NG28-FIX1)", b"info.dropped_value_waits\0")),
+                                          b"session pacing (NG28-FIX1)")),
             "NG28-FIX1 source selector or pacing diagnostics are missing")
+    # 1.2.0 (both editions): the new interface is the only one - 1.1.1's playback summary and its dropped-pictures line went
+    # with the old pages (d000a0e) - with the themes, the film reader, the internet speed setting and the queued start
+    require(all(m in self_bytes for m in (b"picker: %zu streams%s\0", b"ui2.search_titles\0", b"ui2.live.all\0", b"ui2-home.txt\0")),
+            "a part of the new interface is missing")
+    old = [d for d in defined if d.startswith("_ZN7screens15playbackSummaryE")]
+    require(not old and b"info.dropped_value_waits\0" not in self_bytes and b"ui2.settings.new_ui\0" not in self_bytes,
+            "a part of the old interface is in a release package")
+    require(all(m in self_bytes for m in (b"theme.cover.desc\0", b"theme.midnight.desc\0", b"themeColours\0")), "the themes are missing")
+    require(all(m in self_bytes for m in (b"v7net\0", b"the server does not answer ranges\0", b"settings.connection.slow\0",
+                                          b"start not queued: %d (%s)\0")),
+            "the film reader, the internet speed setting or the queued start is missing")
+    for face in ("V7Title-ExtraBold.ttf", "V7Velvet-Bold.ttf"):
+        require(f"assets/fonts/{face}" in actual, f"the title face {face} is missing")
+    require(b"interface measurement: %zu steps\0" not in self_bytes and b"film/film24-1080p.mkv\0" not in self_bytes,
+            "the interface measurement or a Validation clip's name is in a release package")
     size = pkg.stat().st_size
     print(f"{pkg.name}: {checked.count('[OK]')} integrity checks, {len(actual)} files, {title} {app_ver} "
           f"({content_id}), release {release_id}, {size / 1e6:.1f} MB")

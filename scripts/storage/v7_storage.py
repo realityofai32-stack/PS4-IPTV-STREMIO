@@ -4,7 +4,10 @@
     v7_storage.py audit  [--report out.json]          what would be removed, and why (changes nothing)
     v7_storage.py clean  [--report out.json] --apply  removes it (without --apply: the same as audit)
 
-Only two kinds of files are ever removed, and only inside build/:
+Only these kinds of files are ever removed, and only inside build/:
+
+  scratch    whole scratch folders, recognised strictly (build/tmp/, PkgTool dotnet.XXXX, host-test tmp/ and ttmp/
+             holding atomic/ + cachetest/, build/verify-extract-*, build/guard-test-*), never in preserved places
 
   compiled   ELF executables / shared objects, object files (.o), static libraries (.a) and precompiled
              headers (.pch, .gch) in folders that are not preserved: the build scripts make them again from the
@@ -74,7 +77,8 @@ PRESERVED_PREFIXES = [
     # 2026-12-14 (owner brief, Smart Sync engineering phase): the sync research and its evidence, kept whole: frozen
     # aligner binaries whose sha256 the reports cite (bin/*-r1, frozen-*.sha256), the Silero weights, the open-media
     # corpus and its derived dubs, truth files, results. The duplicate rule would otherwise take the media copies
-    # shared between the three studies (3.67 GB, audit 2026-12-14)
+    # shared between the three studies (3.67 GB, audit 2026-12-14). 2026-12-23: the subtitle sync's own files were
+    # deleted on the owner's order; what is here serves the dub matching
     'v7-research-sync-work/',      # R0 (docs/research-sync-2026-12/REPORT.md)
     'v7-r1-sync-work/',            # R1 (REPORT-R1.md)
     'v7-r2-sync-work/',            # R2 (REPORT-R2.md, CORPUS-R2.md): dev / holdout protocol and frozen hashes
@@ -97,7 +101,28 @@ PRESERVED_PREFIXES = [
     # checkpoint stay whole
     'v7-next4-work/package-NEXT4b/',
     'v7-next4-work/checkpoints/',
+    # 2026-12-20 (project cleanup): the published 1.1.0 / 1.1.1 releases and the private 1.0.1 packages have no
+    # build/checkpoint-* folder: their package folders (PKGs, ELFs and linker maps for crash addresses, SHA256SUMS),
+    # kits, source archives and the 1.1.1 publish worktree stay whole and byte-identical
+    'v7-rel110-work/rc4/',
+    'v7-rel110-work/kits-rc4/',
+    'v7-rel110-work/source-rc4/',
+    'v7-hotfix-1.1.1/',
+    'v7-rel120-work/rc5/',         # 1.2.0 as built: Lite / Premium R120-fd3fcedcf48d (rc3 and rc4 superseded, never published)
+    'v7-release-1.2.0/',           # the kits made from them: GitHub, PKG-Zone, Patreon
+    'v7-hotfix-1.0.1/pkg-20261220b/',
+    # 2026-12-20 (second cleanup): the lossless archives of finished folders (scripts/storage/v7_archive.py, their
+    # manifests and INDEX.tsv) and the cleanup records
+    'archive/',
+    'cleanup-',
 ]
+# scratch (2026-12-20): removed whole by `clean`, text included, because nothing in it is a record. Recognised strictly:
+#   build/tmp/...                     the scratch area for builds and tests (see build/README.md)
+#   <any>/dotnet.XXXX/                a PkgTool runtime extraction folder (only PkgTool.Core inside)
+#   <any>/tmp/ or <any>/ttmp/         a host-test PS4IPTV_TEST_TMP folder (it holds atomic/ and cachetest/)
+#   build/verify-extract-*, build/guard-test-*   verification scratch (may hold extracted PKG data)
+# A preserved place, a read-only folder and anything git tracks are never scratch.
+SCRATCH = []
 # paths under build/ that a tracked script or test names (build/<folder>/<name>): kept whole, found at run time
 # (test inputs, ground truth, reference builds and outputs that later tests compare against)
 REFERENCED = []
@@ -153,6 +178,36 @@ def find_referenced():
             if os.path.lexists(os.path.join(BUILD, p)):
                 out.add(p)
     return sorted(out)
+
+
+def find_scratch():
+    out = []
+    tmp = os.path.join(BUILD, 'tmp')
+    if os.path.isdir(tmp) and not os.path.islink(tmp):
+        out.append('tmp')
+    for root, dirs, _names in os.walk(BUILD, followlinks=False):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+        r = rel(root).replace(os.sep, '/')
+        if r == 'archive' or r.startswith('archive/') or root == tmp:
+            dirs[:] = []
+            continue
+        keep = []
+        for d in dirs:
+            full = os.path.join(root, d)
+            rd = (r + '/' + d) if r != '.' else d
+            try:
+                inside = set(os.listdir(full))
+            except OSError:
+                continue
+            hit = (re.fullmatch(r'dotnet\.[A-Za-z0-9]{4,}', d) and inside == {'PkgTool.Core'}) or \
+                  (d in ('tmp', 'ttmp') and {'atomic', 'cachetest'} <= inside) or \
+                  (r == '.' and (d.startswith('verify-extract-') or d.startswith('guard-test-')))
+            if hit and not preserved(rd + '/x') and os.access(full, os.W_OK):
+                out.append(rd)
+            else:
+                keep.append(d)
+        dirs[:] = keep
+    return out
 
 
 def preserved(relpath):
@@ -245,6 +300,7 @@ def plan(frame_dumps=False):
         sys.exit('git ls-files failed: refusing to plan without knowing what git tracks')
     PREFIXES[:] = find_prefixes()
     REFERENCED[:] = find_referenced()
+    SCRATCH[:] = find_scratch()
     files = inventory()
     remove = {}    # path -> (reason, size, detail)
     keep_reason = {}
@@ -257,6 +313,8 @@ def plan(frame_dumps=False):
             keep_reason[p] = 'protected (read-only folder)'   # someone made it read-only on purpose
         elif preserved(r):
             keep_reason[p] = 'preserved place'
+        elif any(r.replace(os.sep, '/').startswith(d + '/') for d in SCRATCH):
+            remove[p] = ('scratch', size, 'test / build scratch folder')
         elif '/v7-player/' in '/' + r.replace(os.sep, '/'):
             keep_reason[p] = 'source tree (an unpacked source bundle or snapshot)'   # its test assets are source
         elif ext in TEXT_EXT:
@@ -406,6 +464,22 @@ def main():
                 except OSError:
                     break
                 d = os.path.dirname(d)
+        # scratch folders: their empty subfolders too (build/tmp itself stays)
+        for sd in SCRATCH:
+            top = os.path.join(BUILD, sd)
+            for root, dirs, names in os.walk(top, topdown=False):
+                for d in dirs:
+                    dp = os.path.join(root, d)
+                    if not os.path.islink(dp):
+                        try:
+                            os.rmdir(dp)
+                        except OSError:
+                            pass
+            if sd != 'tmp':
+                try:
+                    os.rmdir(top)
+                except OSError:
+                    pass
     for p in not_removed:
         keep_reason[p] = 'could not be removed'
         remove.pop(p, None)

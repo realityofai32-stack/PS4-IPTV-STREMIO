@@ -1,0 +1,49 @@
+# the player (PREVIEW_VIDEO=<an hour with two sound tracks and Turkish subtitles>): opening, the
+# controls, the time line, the options, an episode change, the next episode's card
+wait 6
+press x
+wait 0.3
+shot opening
+wait 4
+press up
+wait 0.6
+shot controls
+press right 3
+wait 0.1
+shot seek
+wait 2
+press down
+wait 0.3
+press right 3
+wait 0.4
+shot button
+press x
+wait 0.5
+shot subtitles
+press o
+wait 0.4
+press options
+wait 0.5
+shot options
+press down 2
+press x
+wait 0.5
+shot video
+press o
+press o
+wait 5
+shot picture
+press x
+wait 0.5
+shot paused
+press x
+press triangle
+wait 0.6
+shot info
+press triangle
+press r1
+wait 0.4
+shot next-opening
+wait 4
+shot next-playing
+quit

@@ -74,7 +74,7 @@ CancelToken M3uService::load(const Profile &profile, const std::string &dataDir,
                 http::Request req;
                 req.url = p.playlistUrl;
                 req.cancel = token.shared();
-                req.connectTimeoutMs = 10000;
+                req.connectTimeoutMs = 15000;
                 req.totalTimeoutMs = 180000;   // tens of thousands of entries on a slow server
                 req.stallTimeoutS = 30;
                 req.maxBytes = MAX_BYTES;

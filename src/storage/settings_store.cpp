@@ -26,7 +26,9 @@ int clampNextCardSeconds(int seconds) {
 #include "../i18n/i18n.h"
 #include "../platform/fs.h"
 #include "../player/enhance/presets.h"
+#include "../ui/looks.h"
 #include "../ui/palette.h"
+#include "../ui/tones.h"
 
 namespace {
     // the interface design the file was written with (1: the V7 design, design-references/)
@@ -171,6 +173,7 @@ std::string SettingsStore::serialize() const {
     root.set("smartAudioMatching", json::Value::makeBool(settings.smartAudioMatching));
 #endif
     root.set("loadImages", json::Value::makeBool(settings.loadImages));
+    root.set("connection", json::Value::makeString(connection::key(settings.connection)));
     root.set("videoAspect", json::Value::makeString(display::aspectKey(settings.videoAspect)));
     root.set("videoCrop", json::Value::makeString(display::cropKey(settings.videoCrop)));
     root.set("zoom", json::Value::makeInt(display::clampZoom(settings.zoomPercent)));
@@ -183,6 +186,25 @@ std::string SettingsStore::serialize() const {
     int accent = palette::accentIndex(settings.accentColor.c_str());
     root.set("accentColor", json::Value::makeString(palette::ACCENTS[accent < 0 ? palette::DEFAULT_ACCENT : accent].key));
     root.set("uiDesign", json::Value::makeInt(UI_DESIGN));
+    const int look = palette::lookIndex(settings.theme.c_str());
+    root.set("theme", json::Value::makeString(palette::LOOKS[look < 0 ? palette::DEFAULT_LOOK : look].key));
+    root.set("themeAccent", json::Value::makeBool(settings.themeAccent));
+    json::Value colours = json::Value::makeObject();
+    for (const auto &c: settings.themeColours) {
+        const int tone = palette::toneIndex(c.second.tone.c_str()), chosen = palette::accentIndex(c.second.accent.c_str());
+        if (palette::lookIndex(c.first.c_str()) < 0 || (tone < 0 && chosen < 0)) {
+            continue;
+        }
+        json::Value one = json::Value::makeObject();
+        if (tone >= 0) {
+            one.set("colour", json::Value::makeString(palette::TONES[tone].key));
+        }
+        if (chosen >= 0) {
+            one.set("accent", json::Value::makeString(palette::ACCENTS[chosen].key));
+        }
+        colours.set(c.first, std::move(one));
+    }
+    root.set("themeColours", std::move(colours));
     json::Value orders = json::Value::makeObject();
     for (const auto &o: settings.sortOrders) {
         orders.set(o.first, json::Value::makeString(o.second));
@@ -307,6 +329,7 @@ bool SettingsStore::deserialize(const std::string &text, std::string *error) {
     s.smartAudioMatching = root["smartAudioMatching"].asBool(false);
 #endif
     s.loadImages = root["loadImages"].asBool(s.loadImages);
+    s.connection = connection::fromKey(root["connection"].asString());
     if (root["videoAspect"].isString() || root["videoCrop"].isString()) {
         s.videoAspect = display::aspectFromKey(root["videoAspect"].asString("source"));
         s.videoCrop = display::cropFromKey(root["videoCrop"].asString("none"));
@@ -336,6 +359,16 @@ bool SettingsStore::deserialize(const std::string &text, std::string *error) {
         accent = palette::DEFAULT_ACCENT;
     }
     s.accentColor = palette::ACCENTS[accent < 0 ? palette::DEFAULT_ACCENT : accent].key;
+    const int look = palette::lookIndex(root["theme"].asString("").c_str());
+    s.theme = palette::LOOKS[look < 0 ? palette::DEFAULT_LOOK : look].key;
+    s.themeAccent = root["themeAccent"].asBool(accent < 0 || accent == palette::DEFAULT_ACCENT);
+    for (const auto &c: root["themeColours"].members()) {
+        const int tone = palette::toneIndex(c.second["colour"].asString("").c_str()), chosen = palette::accentIndex(c.second["accent"].asString("").c_str());
+        const int of = palette::lookIndex(c.first.c_str());
+        if (of >= 0 && c.first == palette::LOOKS[of].key && (tone >= 0 || chosen >= 0)) {
+            s.themeColours[c.first] = {tone < 0 ? "" : palette::TONES[tone].key, chosen < 0 ? "" : palette::ACCENTS[chosen].key};
+        }
+    }
     for (const auto &o: root["sortOrders"].members()) {
         std::string key = o.second.asString();
         if (o.first.size() <= 80 && iptv::sortModeFromKey(key) != iptv::SortMode::Provider) {

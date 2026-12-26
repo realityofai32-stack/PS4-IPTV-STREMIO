@@ -59,7 +59,16 @@ public:
     // request is made (refreshes and detail requests report the offline state)
     void setOffline(bool offline);
 
+    // UI3B: a stream opens or plays. The newer copy of a list that is already shown waits until it ended: a provider's
+    // list is one answer of many megabytes (UI3A's console log: 38.7 s), beside the stream on the same connection and
+    // account. One that is on its way is stopped and asked again after it (one answer; a portal's many pages go on).
+    // First lists, and what the viewer asks for, are never held back
+    void setPlaying(bool playing);
+
     bool offline() const { return offlineMode; }
+
+    // Settings > Internet speed: x the age at which a saved list is renewed by itself
+    void setListsAge(int times) { listsAge = times; }
 
     void openMovies(const iptv::Profile &profile);
 
@@ -91,12 +100,33 @@ public:
 
     static constexpr double MORE_RETRY = 10;
 
+    // titles the section's list lacks (app/favorite_titles.h) join it, on the worker. false: not now (the list is
+    // being read, or a page of it)
+    bool join(std::vector<iptv::Movie> titles);
+
+    bool join(std::vector<iptv::Series> titles);
+
+    // changes whenever the section's list is another one
+    unsigned listVersion(bool movies) const { return (movies ? moviePaging : seriesPaging).version; }
+
     // details: request (no-op when cached or in flight), then read
-    void requestMovieInfo(const iptv::Profile &profile, const std::string &streamId);
+    //
+    // UI7: `glance`: nobody opened the title, a page would like its picture or a line of text. A provider's answer can be
+    // half a megabyte and take ten seconds (UI6A's console log: 550 KB in 10.8 s, beside a stream that got 0.6 Mbit/s):
+    // one at a time, a newer one stops the older, and none lives on when a stream opens. Asked for again when wanted
+    void requestMovieInfo(const iptv::Profile &profile, const std::string &streamId, bool glance = false);
 
     std::shared_ptr<const iptv::MovieInfo> movieInfo(const std::string &streamId);
 
-    void requestSeriesInfo(const iptv::Profile &profile, const std::string &seriesId, bool force = false);
+    void requestSeriesInfo(const iptv::Profile &profile, const std::string &seriesId, bool force = false, bool glance = false);
+
+    // the request for "m<id>" / "s<id>" is on its way
+    bool asking(const std::string &key) const { return inFlight.count(key) != 0; }
+
+    bool glancing() const { return !glanceKey.empty(); }
+
+    // seconds the last details took to arrive (0: none yet): how much a glance costs here
+    double detailSeconds() const { return lastDetailSeconds; }
 
     std::shared_ptr<const iptv::SeriesInfo> seriesInfo(const std::string &seriesId);
 
@@ -114,7 +144,8 @@ private:
     template<typename Catalog>
     void open(const iptv::Profile &profile, bool movies);
 
-    void refresh(const iptv::Profile &profile, bool movies);
+    // byItself: a newer copy of a list that is shown, not asked for by anybody
+    void refresh(const iptv::Profile &profile, bool movies, bool byItself = false);
 
     void store(std::shared_ptr<iptv::MovieCatalog> c) {
         movieCatalog = std::move(c);
@@ -140,6 +171,10 @@ private:
     template<typename Catalog>
     void more(const iptv::Profile &profile, bool movies, const sources::PageCursor &cursor);
 
+    // the list as it may be replaced by a copy of itself with more in it; null: not now
+    template<typename Catalog>
+    std::function<void(sources::MoreOutcome<Catalog> &)> joining(bool movies);
+
     SourceService &xtream;   // routes to the Xtream or the Stalker service by the profile's source type
     std::string dir;
     std::shared_ptr<iptv::MovieCatalog> movieCatalog = std::make_shared<iptv::MovieCatalog>();
@@ -149,11 +184,25 @@ private:
     Paging moviePaging, seriesPaging;
     images::LruCache<std::shared_ptr<const iptv::MovieInfo>> movieInfos{64, 4ll * 1024 * 1024};
     images::LruCache<std::shared_ptr<const iptv::SeriesInfo>> seriesInfos{12, 8ll * 1024 * 1024};
+    bool mayAsk(const std::string &key, bool glance);     // false: not now. Stops the glance that has to give way
+
+    void stopGlance();
+
     std::set<std::string> inFlight;                       // "m<id>" / "s<id>"
+    std::string glanceKey;                                // of them the one asked for in passing ("" = none), its job
+    CancelToken glanceToken;
+    double lastDetailSeconds = 0;
     std::unordered_map<std::string, std::string> errors;  // same keys
     std::shared_ptr<int> epoch = std::make_shared<int>(0);  // bumps on reset(): late callbacks are dropped
     unsigned gen = 0;
     bool offlineMode = false;
+    int listsAge = 1;
+    bool playing = false;
+    // a section's list on its way (reset() stops it: a source that was left kept its download for 38.7 s), whether it is
+    // a refresh by itself, and one that waits for the end of the playback
+    CancelToken loading[2];
+    bool byItself[2] = {false, false};
+    std::unique_ptr<iptv::Profile> waiting[2];
 };
 
 #endif // PS4IPTV_APP_VOD_LIBRARY_H

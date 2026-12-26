@@ -32,6 +32,7 @@
 #include <mutex>
 #include <string>
 
+#include "stream_answers.h"
 #include "source_types.h"
 #include "../iptv/models.h"
 #include "../iptv/stremio.h"
@@ -107,6 +108,13 @@ public:
                                const sources::PageCursor &cursor,
                                std::function<void(sources::MoreOutcome<iptv::SeriesCatalog> &)> callback);
 
+    // titles no loaded list has (app/favorite_titles.h), joined to a copy of the list on the worker, as a page is
+    CancelToken joinMovies(std::shared_ptr<const iptv::MovieCatalog> current, std::vector<iptv::Movie> titles,
+                           std::function<void(sources::MoreOutcome<iptv::MovieCatalog> &)> callback);
+
+    CancelToken joinSeries(std::shared_ptr<const iptv::SeriesCatalog> current, std::vector<iptv::Series> titles,
+                           std::function<void(sources::MoreOutcome<iptv::SeriesCatalog> &)> callback);
+
     CancelToken loadMovieInfo(const iptv::Profile &profile, const std::string &id,
                               std::function<void(sources::InfoOutcome<iptv::MovieInfo> &)> callback);
 
@@ -151,8 +159,16 @@ public:
 
     // asks every add-on answering "stream" for the title at once; onUpdate (main thread) after each answer, the last
     // one with done = true (also when no add-on answers for the title: no add-ons, done)
+    // UI8A: an answer of the last minutes is used again (app/stream_answers.h); Fresh asks every add-on now (a
+    // reconnect, another try: addresses can expire); Ahead: nobody waits for it, the stream playing goes first
+    enum class Asking { Normal, Fresh, Ahead };
+
     CancelToken streams(const iptv::Profile &session, bool episode, const std::string &id,
-                        std::function<void(const StreamsUpdate &)> onUpdate);
+                        std::function<void(const StreamsUpdate &)> onUpdate, Asking how = Asking::Normal);
+
+    // UI8A: the title the viewer rests on (a film or an episode; "" = none) has its add-ons asked before Play is
+    // pressed: once in some minutes, only on an add-on source. No playback address is opened. Every frame
+    void restingOn(const iptv::Profile &session, bool episode, const std::string &id, double now);
 
     // NEXT4 §8: one add-on's playable streams kept (was 60: V7's own limit, not the add-on's). A memory bound only;
     // over it, keepBalanced keeps a share of each resolution and the log names both counts.
@@ -263,6 +279,10 @@ private:
                          const sources::PageCursor &cursor, bool movies,
                          std::function<void(sources::MoreOutcome<Catalog> &)> callback);
 
+    template<typename Catalog, typename Item>
+    CancelToken join(std::shared_ptr<const Catalog> current, std::vector<Item> titles, bool movies,
+                     std::function<void(sources::MoreOutcome<Catalog> &)> callback);
+
     template<typename Info>
     CancelToken loadInfo(const iptv::Profile &profile, const std::string &id, bool series,
                          std::function<void(sources::InfoOutcome<Info> &)> callback);
@@ -275,6 +295,9 @@ private:
     std::function<void(const std::string &, const std::string &)> keepManifest;
     std::function<std::map<std::string, stremio_order::Look>(const iptv::Profile &)> boardOf;
     std::shared_ptr<Manifests> manifests = std::make_shared<Manifests>();
+    std::shared_ptr<StreamAnswers> answers = std::make_shared<StreamAnswers>();   // UI8A
+    AheadOfPlay ahead;
+    CancelToken aheadToken;
 };
 
 #endif // PS4IPTV_APP_STREMIO_SERVICE_H

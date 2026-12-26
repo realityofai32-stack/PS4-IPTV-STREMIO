@@ -141,10 +141,13 @@ namespace screens {
         Main,
         Storage,        // Storage & downloads: sizes, free space, deleting downloads and caches
         Diagnostics,    // Advanced: technical settings, download diagnostics, log export, build information
-        Appearance      // accent color (opened again after an accent change rebuilt the screens)
+        Appearance      // theme and accent (opened again after a change rebuilt the screens)
     };
 
     Screen *makeSettings(App &app, SettingsPage page = SettingsPage::Main);
+
+    // Settings > Appearance > Theme: the themes with a small page in each
+    Screen *makeThemes(App &app);
 
 #ifdef PS4IPTV_HWDEC_VALIDATED
     void showTestClips(App &app);   // the checkpoint's bundled clips (Settings > Advanced)

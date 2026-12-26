@@ -1,0 +1,22 @@
+# Real film scenes of the motion checks: name, source, start s, seconds, what it is hard for
+# sources: chimera, meridian (Netflix Open Content, CC BY 4.0, 59.94 pictures/s), local files under film/dl
+bar         chimera   18.0  4  talking heads, blinds behind them
+dinner      chimera  132.0  4  close-up, dark room, small movements
+ballet      chimera  262.0  4  thin limbs before black
+tango       chimera  326.0  4  two bodies crossing, a swinging dress
+twirl       chimera  442.0  4  a wide skirt, bodies turning
+coasterface chimera  742.0  4  faces before a moving structure
+pierrun     chimera  922.0  4  a runner, railings and pillars passing
+palms       chimera 1399.0  4  trees passing close to a driving camera
+street      chimera 1462.0  4  forward drive, trees on both sides
+ridge       chimera 1641.0  4  aerial over scrub
+basket      chimera 1816.0  4  five men crossing, a ball
+basket2     chimera 1800.0  4  the same game, wider
+
+mstreet     meridian  12.0  4  1940s traffic, cars crossing both ways
+mtalk       meridian 104.0  4  two people, smoke in the light of the blinds
+mdrive      meridian 202.0  4  a car on a winding road, hills
+mwheel      meridian 222.0  4  a driver, the world passing behind the window
+mphone      meridian 312.0  4  a man behind a car door's frame
+mbeach      meridian 386.0  4  dark beach, waves, a coat
+mcredits    meridian 660.0  4  rolling credits: thin letters on black

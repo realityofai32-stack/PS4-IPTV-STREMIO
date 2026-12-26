@@ -1,0 +1,23 @@
+# UI5: the Validation page with the film test first; Settings > Playback > Internet speed and its four choices
+wait 5
+open console-test
+wait 2
+shot 00-validation
+press o
+wait 1
+open settings
+wait 1
+press r2 1
+wait 0.6
+press right 1
+wait 0.5
+shot 01-playback
+press x
+wait 0.6
+shot 02-choices
+press down 3
+wait 0.4
+press x
+wait 0.8
+shot 03-slow
+quit

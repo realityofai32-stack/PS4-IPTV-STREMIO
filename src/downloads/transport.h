@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "download_model.h"
 
@@ -17,6 +18,8 @@ namespace dl {
     struct TransferRequest {
         std::string url;                // authenticated URL: never logged, never stored
         int64_t offset = 0;             // > 0: "Range: bytes=<offset>-"
+        std::vector<std::string> headers;   // "Name: value", as an add-on asks for them; never logged, never stored
+        std::string userAgent;          // "" = the app's
         std::string ifRange;            // ETag or Last-Modified of the partial file ("" = none)
         long connectTimeoutMs = 15000;
         long stallTimeoutS = 30;        // no data for this long: a network error (resumable)

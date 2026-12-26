@@ -17,6 +17,8 @@
 #include "../smb/smb_client.h"
 #include "../storage/smb_store.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 
 namespace {
@@ -34,22 +36,25 @@ namespace {
             static const char *const CAPTIONS[FIELDS] = {"smb.name", "smb.address", "profile.username",
                                                          "profile.password"};
             for (int i = 0; i < FIELDS; i++) {
-                fields[i] = new screens::FieldRow(FloatRect(theme::SAFE_X, 230 + (float) i * 104, 1000, 88),
+                fields[i] = new screens::FieldRow(FloatRect(theme::SAFE_X, (176.0f + (float) i * 124), 1100.0f, 104.0f),
                                                   tr(CAPTIONS[i]));
                 add(fields[i]);
             }
             const char *labels[] = {"profile.test", "smb.save", "common.cancel"};
             float x = theme::SAFE_X;
             for (int i = 0; i < 3; i++) {
-                const float w = i == 2 ? 220.0f : 340.0f;
-                buttons[i] = new ui::Button(tr(labels[i]), FloatRect(x, 230 + (float) FIELDS * 104 + 44, w, 84), i == 1);
+                float w = i == 2 ? 220.0f : 340.0f;
+                buttons[i] = new ui::Button(tr(labels[i]), FloatRect(x, (200.0f + (float) FIELDS * 124), w, 68.0f));
+                buttons[i]->fitWidth(160, 420);
+                w = buttons[i]->getSize().x - 12;      // 12 between them
                 add(buttons[i]);
                 x += w + 24;
             }
-            status = ui::box(this, FloatRect(1160, 230, 664, 544), theme::surface(), theme::RADIUS);
+            status = ui::box(this, FloatRect((1290.0f - 40), (176.0f - 36), 664, 544),
+                              theme::none(), theme::RADIUS);
             statusTitle = ui::label(status, tr("profile.connection"), theme::HEADING, 40, 36, ui::Weight::SemiBold);
             statusBody = ui::label(status, "", theme::BODY, 40, 100, ui::Weight::Regular, theme::textSecondary());
-            statusBody->setMaxWidth(584);
+            statusBody->setMaxWidth(534.0f);
             statusBody->setMaxLines(11);
             spinner = new ui::Spinner(18);
             spinner->setPosition(40, 110);

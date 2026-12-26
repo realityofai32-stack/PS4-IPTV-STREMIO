@@ -9,7 +9,8 @@ repo="$(cd "$here/../.." && pwd)"
 out="${V7_TEST_OUT:-$repo/build/ui-preview${PREVIEW_SAN:+-san}}"
 mkdir -p "$out/generated" "$out/assets/fonts"
 cp "$repo"/third_party/inter/Inter-{Regular,SemiBold}.ttf "$repo"/third_party/fonts-fallback/*.ttf \
-   "$repo"/third_party/fonts-subtitles/V7Subtitles.ttf "$repo"/third_party/instrument-serif/InstrumentSerif-Regular.ttf "$out/assets/fonts/"
+   "$repo"/third_party/fonts-subtitles/V7Subtitles.ttf "$repo"/third_party/instrument-serif/InstrumentSerif-Regular.ttf "$repo"/third_party/manrope/V7Title-ExtraBold.ttf \
+   "$repo"/third_party/theme-titles/V7*.ttf "$out/assets/fonts/"
 cp "$repo/third_party/cacert/cacert.pem" "$out/assets/"
 app_version="$(sed -n 's/^set(APP_VERSION "\([0-9.]*\)")$/\1/p' "$repo/CMakeLists.txt")"   # 1.1.0: the release's version
 printf '#define APP_VERSION "%s"\n#define APP_TITLE_ID "IPTV00002"\n#define BUILD_DATE "preview"\n#define BUILD_GIT_HASH "preview"\n#define BUILD_TYPE "Preview"\n#define BUILD_CHECKPOINT_ID "PREVIEW"\n#define BUILD_PACKAGE_VERSION "host"\n' "$app_version" > "$out/generated/build_info.h.new"

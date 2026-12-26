@@ -18,7 +18,7 @@ PLOT = ('Enerjinin tükendiği bir gelecekte yaşlı bir adam, tek bir pil için
         'İçeride onu bekleyen güvenlik robotu ise beklediğinden çok daha insandır.')
 CATS = ['Yeni Eklenenler', 'Bilim Kurgu', 'Animasyon', 'Klasikler', 'Aile']
 # 1.0.0: PREVIEW_DEMO_NAMES=en serves the demonstration catalog in English (README screenshots); otherwise Turkish
-ENGLISH = os.environ.get('PREVIEW_DEMO_NAMES') == 'en'
+ENGLISH = os.environ.get('PREVIEW_DEMO_NAMES') == 'en' and not os.environ.get('PREVIEW_R2')   # that file has its own language
 EN = [('Sintel: Ejderhanın İzinde', 'Sintel: The Dragon Quest'), ('Metropolis (Restorasyon)', 'Metropolis (Restored)'),
       (PLOT, 'In a future where energy has run out, an old man sneaks into a factory guarded for a single battery. '
              'The security robot waiting inside is far more human than he expected.'),
@@ -41,8 +41,22 @@ EN_RE = re.compile('|'.join(re.escape(k) for k in EN_MAP))   # one pass: a repla
 def english(data):
     return EN_RE.sub(lambda m: EN_MAP[m.group(0)], data.decode('utf-8')).encode('utf-8')
 
+# V7's interface beside its design: the same titles (r2_content.py, local files only)
+R2 = None
+if os.environ.get('PREVIEW_R2'):
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location('r2_content', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'r2_content.py'))
+    R2 = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(R2)
+
+
 def poster(i):
     return f'{BASE}/art/poster{i % 16:02d}.jpg'
+
+def still(i):
+    """an episode's picture: a poster, as many panels send (PREVIEW_STILLS=1: a 16:9 still, mixed: every third a poster)"""
+    kind = os.environ.get('PREVIEW_STILLS', '')
+    return f'{BASE}/art/still{i % 16:02d}.jpg' if kind == '1' or kind == 'mixed' and i % 3 else poster(i)
 
 def movies():
     return [{'stream_id': 1000 + i, 'name': TITLES[i % 16] + ('' if i < 16 else f' {i // 16 + 1}'),
@@ -85,7 +99,7 @@ def xtream(q):
     if a == 'get_series_info':
         i = int(q['series_id'][0]) - 500
         eps = {str(s): [{'id': str(s * 1000 + i * 100 + e), 'season': s, 'episode_num': e, 'container_extension': 'mp4',
-                         'title': f'Bölüm {e}', 'info': {'plot': PLOT, 'duration_secs': 2700, 'movie_image': poster(e)}}
+                         'title': f'Bölüm {e}', 'info': {'plot': PLOT, 'duration_secs': 2700, 'movie_image': still(e)}}
                         for e in range(1, 9)] for s in (1, 2, 3)}
         return {'info': series()[i], 'episodes': eps, 'seasons': []}
     return []
@@ -157,6 +171,8 @@ def many_streams(u):
 
 def streams(which):
     u = f'{BASE}/video.mp4'
+    if R2 and R2.streams(which, u):
+        return R2.streams(which, u)
     if which == 'a' and os.environ.get('PREVIEW_MANY_STREAMS'):
         return many_streams(u)
     if which == 'a':
@@ -240,6 +256,10 @@ def announce(q):
         peers = bytes([127, 0, 0, 1]) + TORRENT_PEER.to_bytes(2, 'big')
     return (b'd8:completei%de10:incompletei0e8:intervali60e5:peers%d:' % (1 if peers else 0, len(peers)) + peers + b'e')
 
+VIDEO_KBITS = float(os.environ.get('PREVIEW_VIDEO_KBITS', '0'))
+VIDEO_FAST = int(os.environ.get('PREVIEW_VIDEO_FAST', '1500000'))
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -255,7 +275,9 @@ class H(BaseHTTPRequestHandler):
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        if self.command != 'HEAD':
+        if self.command != 'HEAD' and VIDEO_KBITS and ctype == 'video/mp4':
+            self.limited(data)
+        elif self.command != 'HEAD':
             self.wfile.write(data)
 
     def slow(self, data):
@@ -275,6 +297,16 @@ class H(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    # PREVIEW_VIDEO_KBITS=<rate>: the first PREVIEW_VIDEO_FAST bytes (all requests together) at once, then this slowly
+    sent = 0
+
+    def limited(self, data):
+        for i in range(0, len(data), 8192):
+            self.wfile.write(data[i:i + 8192])
+            H.sent += 8192
+            if H.sent > VIDEO_FAST:
+                time.sleep(8192 * 8 / 1000 / VIDEO_KBITS)
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -285,7 +317,17 @@ class H(BaseHTTPRequestHandler):
             q = urllib.parse.parse_qs(u.query, encoding='latin-1')
             return self.body(announce(q), 'text/plain')
         if p == '/player_api.php':
-            return self.body(json.dumps(xtream(urllib.parse.parse_qs(u.query))).encode())
+            q = urllib.parse.parse_qs(u.query)
+            found = R2.xtream(q, BASE) if R2 else None
+            return self.body(json.dumps(xtream(q) if found is None else found).encode())
+        if R2 and p.startswith('/r2/'):
+            data = R2.file(p)
+            return self.body(data, 'image/svg+xml' if p.endswith('.svg') else 'image/jpeg') if data else self.body(b'', status=404)
+        if R2 and p[:3] in ('/a/', '/b/') and not p.startswith(p[:3] + 'stream/'):
+            what = p.split('/')
+            out = (R2.manifest(p[1]) if what[2] == 'manifest.json' else {'metas': R2.catalog(what[4].removesuffix('.json'), BASE)}
+                   if what[2] == 'catalog' else {'meta': R2.meta(what[4].removesuffix('.json'), BASE)})
+            return self.body(json.dumps(out).encode())
         if p.startswith('/webp/'):   # NG28
             name = os.path.basename(p)
             jpg = name.split('-')[0] + '.jpg'
@@ -296,6 +338,14 @@ class H(BaseHTTPRequestHandler):
                 return self.body(b'busy', 'text/plain', status=503)
             sys.stderr.write(f'{time.time():.3f} poster {name}\n')
             return self.body(webp_of(jpg), 'image/webp') if os.path.exists(os.path.join(ART, jpg)) else self.body(b'', status=404)
+        if p.startswith('/art/still'):
+            import io
+            from PIL import Image
+            im = Image.open(os.path.join(ART, 'poster' + os.path.basename(p)[5:])).convert('RGB')
+            h = im.width * 9 // 16
+            top, out = (im.height - h) // 3, io.BytesIO()
+            im.crop((0, top, im.width, top + h)).resize((1280, 720)).save(out, 'JPEG', quality=88)
+            return self.body(out.getvalue(), 'image/jpeg')
         if p.startswith('/art/'):
             f = os.path.join(ART, os.path.basename(p))
             return self.body(open(f, 'rb').read(), 'image/jpeg') if os.path.exists(f) else self.body(b'', status=404)
@@ -319,7 +369,7 @@ class H(BaseHTTPRequestHandler):
                           'background': poster(i)})
                 if kind == 'series':
                     m['videos'] = [{'id': f'{mid}:{s}:{e}', 'season': s, 'episode': e, 'title': f'Bölüm {e}',
-                                    'overview': PLOT, 'thumbnail': poster(e)} for s in (1, 2) for e in range(1, 9)]
+                                    'overview': PLOT, 'thumbnail': still(e)} for s in (1, 2) for e in range(1, 9)]
                 return self.body(json.dumps({'meta': m}).encode())
             if p.startswith(f'/{w}/stream/'):
                 if w == 'a' and os.environ.get('PREVIEW_STREAM_DELAY_A'):
@@ -428,6 +478,9 @@ class H(BaseHTTPRequestHandler):
         if p == '/hls/master.m3u8':
             return self.body(b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8200000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",FRAME-RATE=23.976\n/video.mp4\n', 'application/vnd.apple.mpegurl')
         if p.startswith('/video.mp4') or p.startswith(('/movie/', '/series/', '/live/', '/u/')):
+            size = int(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('size', ['0'])[0])
+            if size:    # r2_content.py's streams: the size the stream says, for the source list's check (nothing is played)
+                return self.body(open(VIDEO, 'rb').read(1024), 'video/mp4', 206, {'Accept-Ranges': 'bytes', 'Content-Range': f'bytes 0-1023/{size}'})
             data = open(VIDEO, 'rb').read()
             if p.startswith('/series/') and 'mpv' not in self.headers.get('User-Agent', '').lower():
                 return self.slow(data)   # a download that stays active for the preview

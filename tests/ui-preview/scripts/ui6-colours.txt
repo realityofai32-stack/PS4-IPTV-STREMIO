@@ -1,0 +1,31 @@
+# UI7: a theme's colour in the gallery, applied, and there again after another theme was tried
+wait 5
+open settings
+wait 1
+press x
+wait 1
+press x
+wait 3
+shot gallery
+press right 2
+wait 0.8
+shot theme
+press up
+wait 0.5
+press right 7
+wait 1
+shot tone
+press x
+wait 3
+shot applied
+press o
+wait 1
+press o
+wait 1
+press o
+wait 2
+shot home
+press left
+wait 0.8
+shot menu
+quit

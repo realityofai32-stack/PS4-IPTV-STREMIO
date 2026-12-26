@@ -1,0 +1,24 @@
+# 1.2.0: a series episode's download from a direct link (Options on the episode), and "resume" of a refused one: the
+# add-ons are asked for its address again (log: "the add-ons are asked for its address")
+wait 5
+press r1
+wait 2.5
+press down
+wait 1.5
+press x
+wait 3
+press down
+wait 1
+press options
+wait 4
+shot sheet
+expect source-sheet
+press x 1
+wait 2
+open downloads
+wait 2
+shot failed
+press square
+wait 4
+shot again
+quit

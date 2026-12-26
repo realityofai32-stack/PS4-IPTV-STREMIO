@@ -1,0 +1,50 @@
+# (PREVIEW_MANY_STREAMS=1, session.sh stremio): the source picker: the list, L1 / R1 (add-ons), L2 / R2 (quality),
+# the details panel, back to the page
+wait 7
+press r1 2
+wait 5
+press right 1
+wait 1
+press x 1
+wait 5
+expect movie-detail
+press right 1
+wait 0.5
+press x 1
+wait 7
+expect source-sheet
+shot 01-list
+press down 3
+wait 0.6
+shot 02-moved
+press down 9
+wait 0.6
+shot 03-scrolled
+press r1 1
+wait 0.6
+shot 04-next-add-on
+press l1 1
+wait 0.6
+shot 05-add-on-before
+press r2 1
+wait 0.6
+shot 06-quality-4k
+press right 1
+wait 0.5
+shot 07-details
+press down 12
+wait 0.6
+shot 08-details-end
+press o 1
+wait 0.5
+expect source-sheet
+shot 09-back-in-the-list
+press r2 3
+wait 0.6
+shot 10-last-class
+press l2 4
+wait 0.5
+press o 1
+wait 1
+expect movie-detail
+quit

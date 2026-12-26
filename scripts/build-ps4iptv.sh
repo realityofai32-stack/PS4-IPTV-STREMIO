@@ -40,6 +40,15 @@ else
     "$repo/scripts/build-ffmpeg-tls.sh"
 fi
 
+# PkgTool (a .NET single-file program) unpacks its runtime before it runs; a stale copy under /var/tmp/.net makes it
+# fail ("An assembly specified in the application dependencies manifest ... was not found"). A fresh folder per
+# build under build/tmp/, removed afterwards (docs/STORAGE-POLICY.md §8); a caller's own setting is kept
+if [[ -z "${DOTNET_BUNDLE_EXTRACT_BASE_DIR:-}" ]]; then
+    mkdir -p "$repo/build/tmp"
+    DOTNET_BUNDLE_EXTRACT_BASE_DIR="$(mktemp -d "$repo/build/tmp/dotnet.XXXXXX")"
+    export DOTNET_BUNDLE_EXTRACT_BASE_DIR
+    trap 'rm -rf -- "$DOTNET_BUNDLE_EXTRACT_BASE_DIR"' EXIT
+fi
 export OPENORBIS="$tc/pacbrew/opt/pacbrew/ps4/openorbis"
 export OO_PS4_TOOLCHAIN="$OPENORBIS"
 cmake="$tc/cmake/bin/cmake"

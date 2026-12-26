@@ -74,6 +74,15 @@ namespace bench {
         // native5fix1/ subfolder, not in the size list: without them the motion-real steps are skipped.
         constexpr const char *MOTION_REAL = "native5fix1/n5f1-motion-1080p30.mkv";
         constexpr const char *MOTION_REAL_800 = "native5fix1/n5f1-motion-800p24.mkv";
+        // UI5 (tests/v7-film): real film scenes as a 23.976 film and real action as 29.97, each with its table (the same
+        // name, .v7film: bench/film_table.h) of what every pair looks like with either motion engine. In the folder's
+        // film/ subfolder, not in the size list: without them the film steps are skipped.
+        constexpr const char *REEL_FILM = "film/film24-1080p.mkv";
+        constexpr const char *REEL_ACTION = "film/action30-1080p.mkv";
+        // UI7 (tests/v7-film/make_in_stream.sh): the film reel in faster streams, its missing pictures repeated
+        constexpr const char *FILM_IN_25 = "film/film24in25-1080p.mkv";
+        constexpr const char *FILM_IN_30 = "film/film24in30-1080p.mkv";
+        constexpr const char *FILM_IN_50 = "film/film24in50-1080p.mkv";
         // NATIVE5-FIX3 (tests/v7-native5fix3/make_media.sh), in the folder's native5fix3/ subfolder, not in the size list
         // (skipped without them): real footage as a 4K film is sold on the web (3840x1600 HEVC Main 10 at 23.976, about
         // 18 Mbit/s, Dolby Digital Plus 5.1, SubRip; the owner's FIX2 run lost pictures on such a film with 60 FPS), and
@@ -222,12 +231,17 @@ namespace bench {
         unsigned long long lastOf3 = 0, lastOf3Late = 0, lastOf3InputsLate = 0, lastOf3Waited = 0;
         double lastOf3MarginP5 = 0, lastOf3MarginP50 = 0;
         unsigned long long missedLastOf3 = 0, missedOther = 0;
+        double pairP50 = 0, pairP95 = 0, aheadP50 = 0;      // UI4A: a pair's ms, and of them begun while the GPU drew
         double readyPairs = -1;
         unsigned long long searchGaveWay = 0, restoreGaveWay = 0;
         bool drawFirst = false;   // NATIVE6: rejected on the console (NATIVE5-FIX6 run), engineering only
         // NATIVE6 A/B: the step ran with NATIVE5-FIX5's room for restored films and its 24-slot frame pool
         bool fix5Lookahead = false;
         unsigned long long created = 0, missed = 0, stillPairs = 0, cutRepeats = 0;
+        // UI3B: source pictures shown inside a scene because the engine found too little in common between two pictures
+        // (a muzzle flash; enhance::Stats::differentSubstitutes). Until UI3A they were in `missed`, though every one was in
+        // time: 10 in each of ng17-flashes' five console runs. Their own limit: MAX_DIFFERENT
+        unsigned long long different = 0;
         bool askedGpu = false;                 // the smoothing needs the graphics processor (above 720p)
         unsigned long long drawnByGpu = 0;     // of `created`
         std::string gpuProblem;                // why it was not used (any more)
@@ -243,6 +257,7 @@ namespace bench {
     constexpr double MIN_CADENCE = 0.985;      // sustained new pictures a second, of the target
     constexpr double MIN_ONE_REFRESH = 0.985;  // sustained share of one-refresh gaps where every refresh is new
     constexpr double MAX_SUSTAINED_DROPS = 0.002, MAX_MISSED = 0.005, MAX_OFF_RHYTHM = 0.01;
+    constexpr double MAX_DIFFERENT = 0.02;     // UI3B: of the made pictures: more is an engine that gives up too easily
     constexpr double FREEZE_MS = 250;          // a picture that stays this long is a freeze, however many came in all
     constexpr double MIN_GPU_SHARE = 0.9;      // of the made pictures and searched pairs, where the GPU is needed
     constexpr unsigned MAX_AV_OVER_80 = 2;

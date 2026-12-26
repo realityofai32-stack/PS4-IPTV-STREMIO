@@ -33,6 +33,15 @@ version="$(sed -n 's/^set(APP_VERSION "\([0-9.]*\)")$/\1/p' "$repo/CMakeLists.tx
 [[ "$version" =~ ^[0-9]+\.[0-9]\.[0-9]$ ]] || { echo "APP_VERSION not found in CMakeLists.txt" >&2; exit 1; }
 
 bash "$repo/scripts/mpv-ps4/build-libmpv-v7.sh" "$out/libmpv" NATIVE5 > "$out/libmpv.log" 2>&1 || { tail -20 "$out/libmpv.log"; exit 1; }
+# PkgTool (a .NET single-file program) unpacks its runtime before it runs; a stale copy under /var/tmp/.net makes it
+# fail ("An assembly specified in the application dependencies manifest ... was not found"). A fresh folder per
+# build under build/tmp/, removed afterwards (docs/STORAGE-POLICY.md §8); a caller's own setting is kept
+if [[ -z "${DOTNET_BUNDLE_EXTRACT_BASE_DIR:-}" ]]; then
+    mkdir -p "$repo/build/tmp"
+    DOTNET_BUNDLE_EXTRACT_BASE_DIR="$(mktemp -d "$repo/build/tmp/dotnet.XXXXXX")"
+    export DOTNET_BUNDLE_EXTRACT_BASE_DIR
+    trap 'rm -rf -- "$DOTNET_BUNDLE_EXTRACT_BASE_DIR"' EXIT
+fi
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(date -u +%s)}"
 export OPENORBIS="$tc/pacbrew/opt/pacbrew/ps4/openorbis"
 export OO_PS4_TOOLCHAIN="$OPENORBIS"

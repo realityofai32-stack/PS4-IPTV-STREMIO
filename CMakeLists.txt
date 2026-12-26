@@ -16,7 +16,7 @@ endif ()
 # Settings, Diagnostics, log), the User-Agent, and the PS4 APP_VER / VERSION of param.sfo ("XX.YY": MAJOR as two
 # digits, then MINOR and PATCH as one digit each: 0.3.0 -> 00.30, 0.4.0 -> 00.40, 1.2.3 -> 01.23). APP_VER must
 # grow with every release (the console refuses to install an older APP_VER over a newer one).
-set(APP_VERSION "1.1.1")
+set(APP_VERSION "1.2.0")
 set(PS4IPTV_CHECKPOINT "" CACHE STRING "Unique identifier of an isolated player checkpoint")
 set(PS4IPTV_CHECKPOINT_VERSION "" CACHE STRING "Application version of the checkpoint")
 if (PS4IPTV_CHECKPOINT)
@@ -216,8 +216,8 @@ else ()
 endif ()
 # EXPERIMENTAL Smart Audio Matching (src/sync, src/player/smart_audio.*, audio_match_job.*): private engineering builds
 # only. OFF: none of it is compiled and no V7_SMART_AUDIO code path exists (the 1.0.0 build). Patent review pending
-# (docs/research-sync-2026-12/REPORT-R1.md section 8). (Smart Subtitle Sync was discontinued on 2026-12-15: its engine,
-# speech model and tap filter are archived in build/checkpoint-v7-sync1val.)
+# (docs/research-sync-2026-12/REPORT-R1.md section 8).
+# It moves no subtitle: the subtitle sync tried beside it was removed for good (owner, 2026-12-23).
 option(V7_SMART_AUDIO "EXPERIMENTAL Smart Audio Matching (private engineering builds)" OFF)
 if (NOT V7_SMART_AUDIO)
     list(FILTER APP_SOURCES EXCLUDE REGEX "/src/sync/")
@@ -378,6 +378,8 @@ target_link_libraries(${PROJECT_NAME}
 set(PKG_ROMFS "${CMAKE_BINARY_DIR}/pkg_romfs")
 file(GLOB_RECURSE PKG_PPLAY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
         "${PPLAY_DIR}/data/ps4/romfs/sce_module/*" "${PPLAY_DIR}/data/ps4/romfs/sce_sys/about/*")
+# UI6: the title faces of the themes (assets/make_theme_fonts.py; palette::Face, src/ui/text.cpp)
+file(GLOB V7_THEME_TITLES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/theme-titles/V7*.ttf")
 set(PKG_INPUTS ${PKG_PPLAY_INPUTS}
         "${APP_ICON}"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/pic1.png"
@@ -388,7 +390,8 @@ set(PKG_INPUTS ${PKG_PPLAY_INPUTS}
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts-fallback/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts-fallback/DroidSansFallback.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts-subtitles/V7Subtitles.ttf"
-        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cacert/cacert.pem")
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cacert/cacert.pem"
+        ${V7_THEME_TITLES})
 add_custom_target(${PROJECT_NAME}_data
         COMMAND ${CMAKE_COMMAND} -E remove_directory "${PKG_ROMFS}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${PKG_ROMFS}/sce_sys" "${PKG_ROMFS}/assets/fonts"
@@ -405,6 +408,8 @@ add_custom_target(${PROJECT_NAME}_data
                 "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts-fallback/DroidSansFallback.ttf"
                 "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts-subtitles/V7Subtitles.ttf"
                 "${CMAKE_CURRENT_SOURCE_DIR}/third_party/instrument-serif/InstrumentSerif-Regular.ttf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/third_party/manrope/V7Title-ExtraBold.ttf"
+                ${V7_THEME_TITLES}
                 "${PKG_ROMFS}/assets/fonts/"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cacert/cacert.pem" "${PKG_ROMFS}/assets/cacert.pem"
         # NG25: every package carries its licence, the notices and where its source is (GPL-3.0 section 6)

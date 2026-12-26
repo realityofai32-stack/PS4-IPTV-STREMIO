@@ -1,0 +1,25 @@
+# UI7: a living theme at rest: its light moves by itself; with the titles' light the page follows the focus
+wait 8
+shot rest-0
+wait 9
+shot rest-1
+wait 9
+shot rest-2
+press right
+wait 2.5
+shot next-title
+press right 2
+wait 2.5
+shot third-title
+press down
+wait 2.5
+shot row
+press up
+wait 0.5
+press r1
+wait 3
+shot films
+press right 3
+wait 2.5
+shot films-3
+quit

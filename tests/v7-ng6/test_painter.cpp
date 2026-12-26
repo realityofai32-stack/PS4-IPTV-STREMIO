@@ -344,7 +344,7 @@ std::string Simulated::select(const gpuselect::Kernel &k, const uint32_t *regs, 
             &gpuselect::selPlanes, &gpuselect::selLandClear, &gpuselect::selLand0, &gpuselect::selLand1,
             &gpuselect::selLand2, &gpuselect::selLand3, &gpuselect::selLandFull, &gpuselect::selBounds,
             &gpuselect::selGather, &gpuselect::selRing, &gpuselect::selCosts, &gpuselect::selSweep,
-            &gpuselect::selBad, &gpuselect::selTrust, &gpuselect::selRows};
+            &gpuselect::selMend, &gpuselect::selBad, &gpuselect::selTrust, &gpuselect::selRows};
     constexpr int COUNT = (int) (sizeof(order) / sizeof(order[0]));
     int place = 0;
     while (place < COUNT && order[place] != &k) place++;
@@ -381,7 +381,7 @@ std::string Simulated::select(const gpuselect::Kernel &k, const uint32_t *regs, 
     static const Program programs[] = {hostsel::selPlanes, hostsel::selLandClear, hostsel::selLand0, hostsel::selLand1,
                                        hostsel::selLand2, hostsel::selLand3, hostsel::selLandFull, hostsel::selBounds,
                                        hostsel::selGather, hostsel::selRing, hostsel::selCosts, hostsel::selSweep,
-                                       hostsel::selBad, hostsel::selTrust, hostsel::selRows};
+                                       hostsel::selMend, hostsel::selBad, hostsel::selTrust, hostsel::selRows};
     static_assert(sizeof(programs) / sizeof(programs[0]) == COUNT, "a program for each");
     auto ptr = [](uint64_t v) { return reinterpret_cast<uint8_t *>((uintptr_t) v); };
     hostsel::dispatch(d[0], 1, [&] {
@@ -777,10 +777,12 @@ static void sessionChecks(int w, int h, int count, bool faults, bool full, bool 
                        (unsigned long long) s.planesKept);
                 REQUIRE(s.selectReason.empty() && s.selectCompared > 0 && d.selections > 0);
                 // NATIVE5-FIX2: both sources of every choice are accounted for, each source's planes are built
-                // about once (a new source a picture here: one picture a pair), and the compared pictures that read
-                // kept planes were right (above)
+                // once, and the compared pictures that read kept planes were right (above). UI6: once a source, so at
+                // most `count`: it was "at most as many as choices, and 8", which a deeper queue breaks without building
+                // any twice: the seek gives more unfinished pairs up (their choices do not run), and a pair given up
+                // leaves its source to the next one
                 REQUIRE(s.planesBuilt > 0 && s.planesBuilt + s.planesKept == 2 * (uint64_t) d.selections.load()
-                        && s.planesBuilt <= (uint64_t) d.selections.load() + 8);
+                        && s.planesBuilt <= (uint64_t) count);
                 REQUIRE(!full || s.selected > 0 || simulatedSpeed(s) != SimSpeed::Fast);
             } else {
                 REQUIRE(s.selected == 0 && d.selections == 0);
@@ -792,7 +794,9 @@ static void sessionChecks(int w, int h, int count, bool faults, bool full, bool 
                 // checked (every compared picture equal), then too slow for playback: Slow, never Broken. NG28-FIX1:
                 // or so slow that its pairs were late before the checks ended (TSan: ~50 ms a picture): still checking
                 REQUIRE((slowVerdict(s) && s.compared >= (uint64_t) gpu::Painter::CHECKS && with.generatedElsewhere > 0)
-                        || (with.lateReplaced > 0 && s.state == PainterState::Checking && s.compared > 0));
+                        || (with.lateReplaced > 0 && s.state == PainterState::Checking && s.compared > 0)
+                        // UI6: or the session ended before the 32 whole pictures the verdict needs (painter.cpp)
+                        || (with.lateReplaced > 0 && s.state == PainterState::Working && s.whole.count() < 32));
             } else if (full && speed == SimSpeed::Between) {
                 REQUIRE(working || (slowVerdict(s) && s.compared >= (uint64_t) gpu::Painter::CHECKS));
             } else {
@@ -803,7 +807,7 @@ static void sessionChecks(int w, int h, int count, bool faults, bool full, bool 
         } else {
             REQUIRE(s.state == PainterState::Broken && with.generatedElsewhere == s.drawn);
             REQUIRE(fault == 1 ? with.generatedElsewhere == 0
-                               : with.generatedElsewhere > 0 || (with.lateReplaced > 0 && simulatedSpeed(s) == SimSpeed::Slow));
+                               : with.generatedElsewhere > 0 || (with.lateReplaced > 0 && simulatedSpeed(s) != SimSpeed::Fast));   // UI6: Between too: all of the few before the hang can be late
             REQUIRE(painter.close() == (fault == 1));
         }
         REQUIRE(d.firstProblem().empty());
@@ -850,6 +854,7 @@ static void ng11(const Material &m, const std::vector<std::unique_ptr<Frame>> &w
         REQUIRE(pool.counts().slots == FramePool::MAX_SLOTS && limit[0] == 10 && limit[1] == 14);   // as NG11
         // NATIVE6: the native path's 48 slots split as NG11's 24 (20 + 28); the A/B's 24 of them as NG11 (10 + 14)
         REQUIRE(FramePool::limitOf(FramePool::SOURCE, 48) == 20 && FramePool::limitOf(FramePool::OUTPUT, 48) == 28);
+        REQUIRE(FramePool::limitOf(FramePool::SOURCE, 72) == 30 && FramePool::limitOf(FramePool::OUTPUT, 72) == 42);   // UI6
         REQUIRE(FramePool::limitOf(FramePool::SOURCE, FramePool::NG11_SLOTS) == 10);
         pool.setActiveSlots(12);
         REQUIRE(pool.counts().limit[FramePool::SOURCE] == 5 && pool.counts().limit[FramePool::OUTPUT] == 7);

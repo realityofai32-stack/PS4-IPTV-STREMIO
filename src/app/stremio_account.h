@@ -171,6 +171,10 @@ public:
     // the user added / removed a title of the Stremio source to / from Favorites: the account's library follows
     void favorite(const Title &title, bool inFavorites);
 
+    // a library title saved without its name gets it, here and in the account. (Until 1.2.0 a favorite found by search
+    // was sent without name and poster: an empty tile in every Stremio app.)
+    void complete(const std::string &id, const std::string &name, const std::string &poster);
+
     // sends the pending changes now (no-op when not signed in or one is on its way)
     void flush();
 

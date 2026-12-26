@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "check.h"
-#include "../../src/ui/layout.h"
+#include "../../src/ui2/geometry.h"
 #include "../../src/ui/scroll_math.h"
 
 namespace {
@@ -92,18 +92,23 @@ namespace {
         }
     };
 
-    // Movies / Series grid (layout::catalog): 2 whole rows + 1 peek row, cells 325 px, 30 px row gap
-    SimGrid browseGrid(bool oldRule) {
-        namespace B = layout::catalog;
-        const float pitch = B::CELL_H + B::ROW_GAP;
-        return SimGrid(B::COLUMNS, B::ROWS, B::PEEK_ROWS, 400, pitch, B::CELL_H, B::GRID_H, oldRule);
+    // the Movies / Series grid the bug was seen on: 7 x 2 whole rows + 1 that peeks, cells 325 px, 30 px between rows
+    SimGrid seenGrid(bool oldRule) {
+        return SimGrid(7, 2, 1, 400, 355, 325, 680, oldRule);
+    }
+
+    // today's grid (ui2::catalog)
+    SimGrid browseGrid() {
+        namespace B = ui2::catalog;
+        return SimGrid(B::COLUMNS, B::ROWS, 0, 400, B::PITCH_Y, B::CELL_H, B::GRID_H, false);
     }
 }
 
 TEST(grid_regression_scroll_down_then_up_once) {
     // the exact hardware sequence at several logic frame lengths (fast idle loop .. a slow frame)
+    for (bool today: {false, true})
     for (double dt: {0.002, 0.004, 0.008, 1.0 / 60, 1.0 / 30, 0.1}) {
-        SimGrid g = browseGrid(false);
+        SimGrid g = today ? browseGrid() : seenGrid(false);
         for (int i = 0; i < 6; i++) {     // down several rows, each glide settling
             g.press(1);
             g.frames(120, dt);
@@ -117,7 +122,7 @@ TEST(grid_regression_scroll_down_then_up_once) {
         CHECK(g.smooth.settled((float) g.firstRow));
     }
     // the pre-fix rule reproduces the bug in the same sequence on a fast frame (the top slot slides in unbound)
-    SimGrid old = browseGrid(true);
+    SimGrid old = seenGrid(true);
     for (int i = 0; i < 6; i++) {
         old.press(1);
         old.frames(120, 0.004);
@@ -129,9 +134,10 @@ TEST(grid_regression_scroll_down_then_up_once) {
 
 TEST(grid_regression_rapid_up_down) {
     // held / rapid presses: a new move every 1..5 frames, both directions, never a stale visible cell
+    for (bool today: {false, true})
     for (double dt: {0.004, 1.0 / 60, 1.0 / 30}) {
         for (int every: {1, 2, 3, 5}) {
-            SimGrid g = browseGrid(false);
+            SimGrid g = today ? browseGrid() : seenGrid(false);
             for (int i = 0; i < 25; i++) {
                 g.press(1);
                 g.frames(every, dt);

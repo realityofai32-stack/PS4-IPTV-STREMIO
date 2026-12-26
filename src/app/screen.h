@@ -9,6 +9,8 @@
 #include "cross2d/c2d.h"
 #include "../platform/input.h"
 #include "../platform/keyboard_logic.h"
+#include "../images/image_loader.h"
+#include "../ui2/layer.h"
 
 class App;
 
@@ -46,12 +48,6 @@ public:
     // navigation (App::switchSection); the page's own tabs, filters and categories are L2 / R2.
     virtual int navSection() const { return topSection(); }
 
-    // NEXT3 §11: Home only: focus the source chip (L1 / R1 reached screens::Section::Source); false: no chip
-    virtual bool focusSourceChip() { return false; }
-
-    // NEXT3 §11: Home opened as a destination itself: a chip focus left from before goes (Home is Home again)
-    virtual void leaveSourceChip() {}
-
     // the user switched between the controller and the keyboard (actions::tracker()): hint bars redraw themselves;
     // screens with key names inside their texts (screens::keyName) set them again
     virtual void onInputDeviceChanged() {}
@@ -72,11 +68,36 @@ public:
     // true while an animation needs continuous redraws
     virtual bool animating() const { return false; }
 
+    // pictures this page will probably need next, most likely first (ui2/pictures_ahead.h): asked while it rests
+    virtual void likely(std::vector<ImageLoader::Likely> &out) const { (void) out; }
+
     // keeps receiving tick() while a modal screen (the choice picker) is on top of it: the video player's playback
     // supervision, progress and video frames go on behind the darkened picker
     virtual bool ticksUnderModal() const { return false; }
 
     bool isModal() const { return modal; }
+
+    bool arriving() const { return entrance.running(); }
+
+    // Left does nothing here (the focus is in the page's first column): it opens the side menu
+    virtual bool atLeftEdge() const { return false; }
+
+    // the side menu opens over the page
+    virtual void onMenu() {}
+
+    // a modal screen that covers the whole picture: the pages below it are not drawn (a player goes on: its video is
+    // what keeps mpv running)
+    virtual bool coversBelow() const { return false; }
+
+    // how the page comes in (ui2/layer.h): from below by default (a dialog); a panel from its side; None: it has
+    // movements of its own (the players)
+    enum class Arrival { Page, Rise, Panel, None };
+
+    virtual Arrival arrival() const { return modal ? Arrival::Rise : Arrival::Page; }
+
+    void arrive(float dx, float dy, double seconds, bool stillFrame);
+
+    void onDraw(c2d::Transform &transform, bool draw) override;
 
 protected:
 
@@ -110,6 +131,8 @@ private:
 
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool modal;
+    ui2::Entrance entrance;
+    bool stillFrame = false;
 };
 
 #endif // PS4IPTV_APP_SCREEN_H

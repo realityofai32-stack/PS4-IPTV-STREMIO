@@ -1,0 +1,25 @@
+# 1.2.0: favorites that no loaded list has (session.sh account, PREVIEW_NAMELESS=1): the account's library holds two series
+# and a film without name and poster, as V7 sent them before; all are shown with both, and can be opened
+wait 4
+press x 1
+wait 1.5
+press right 4
+wait 0.5
+press x 1
+wait 1
+press x 1
+wait 14
+open favorites
+wait 6
+shot favorites-movies
+press r2 1
+wait 4
+shot favorites-series
+press right 2
+wait 0.5
+press x 1
+wait 4
+shot favorite-opened
+press o 1
+wait 1
+quit

@@ -1,4 +1,4 @@
-# Building V7 Player 1.1.1 (Lite and Premium) from source
+# Building V7 Player 1.2.0 (Lite and Premium) from source
 
 The source can be this repository or `v7-player/` of the source archive.
 
@@ -49,7 +49,7 @@ scripts/build-v7-release.sh build/release-<n> <FFmpeg prefix> both
     0.34.1 and V7's patches, including the native video output `vo_v7native.c`; every other member is checked byte
     for byte);
   - both editions, from the same sources.
-- **Output:** `packages/V7-Player-Lite-1.1.1.pkg`, `packages/V7-Player-Premium-1.1.1.pkg` and `SHA256SUMS.txt`.
+- **Output:** `packages/V7-Player-Lite-1.2.0.pkg`, `packages/V7-Player-Premium-1.2.0.pkg` and `SHA256SUMS.txt`.
 - Since 1.1.0 both are built with the native video path (`-DV7_NATIVE=ON`): package category `gd`, the editions'
   own title IDs and the data folder `/data/PS4IPTV/`.
 - **Verification:** each package is checked by `tests/v7-ng25/verify_release.py`.

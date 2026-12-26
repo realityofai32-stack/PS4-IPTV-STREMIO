@@ -272,6 +272,53 @@ TEST(failure_it_http_layer) {
     }
 }
 
+// UI7: a request nobody waits for gives way to a stream and takes the connection again when it may; others never wait
+TEST(failure_it_background_requests_give_way) {
+    if (server().empty()) {
+        std::printf("  (skipped: PS4IPTV_TEST_SERVER not set)\n");
+        return;
+    }
+    http::globalInit("", "PS4IPTV-test");
+    const auto get = [](bool background, std::shared_ptr<std::atomic<bool>> cancel = nullptr) {
+        http::Request r;
+        r.url = server() + "/plain/movie/exampleuser/examplepass/2000000.mkv";
+        r.maxBytes = 4u << 20;
+        r.totalTimeoutMs = 60000;
+        r.background = background;
+        r.cancel = std::move(cancel);
+        return http::get(r);
+    };
+    http::setLine(http::Line::Free);
+    CHECK(get(true).ok());
+    // a stream opens: a second's worth of it is some 64 KB; what the viewer asked for is not held
+    http::setLine(http::Line::Needed);
+    const auto cancel = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<bool> ended{false};
+    http::Response held;
+    std::thread slow([&] { held = get(true, cancel); ended = true; });
+    const double t0 = now();
+    const http::Response wanted = get(false);
+    CHECK(wanted.ok() && wanted.body.size() == 2000000 && now() - t0 < 1.5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(!ended);
+    // cancelled while it waits: at once
+    const double t1 = now();
+    *cancel = true;
+    slow.join();
+    CHECK(held.error == http::Error::Canceled || held.error == http::Error::Interrupted || !held.ok());
+    CHECK(now() - t1 < 0.5);
+    // the stream has its reserve, then ends
+    http::Response rest;
+    std::thread other([&] { rest = get(true); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    http::setLine(http::Line::Shared);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    http::setLine(http::Line::Free);
+    const double t2 = now();
+    other.join();
+    CHECK(rest.ok() && rest.body.size() == 2000000 && now() - t2 < 2);
+}
+
 TEST(failure_it_every_source_type) {
     if (server().empty()) {
         std::printf("  (skipped: PS4IPTV_TEST_SERVER not set)\n");

@@ -1,0 +1,54 @@
+# every page (sections by R1), xtream or stremio
+wait 7
+shot home
+press down
+wait 0.8
+shot home-recent
+press down
+wait 0.8
+shot home-favorites
+press r1
+wait 3
+shot discover
+press r1
+wait 3
+shot section-3
+press r1
+wait 3
+press right 2
+wait 1
+shot section-4
+press x
+wait 3
+shot detail-4
+press o
+wait 1.5
+press r1
+wait 3
+press right 1
+wait 0.6
+shot section-5
+press x
+wait 3
+shot detail-5
+press down
+wait 1
+shot detail-5-episodes
+press o
+wait 1.5
+press r1
+wait 3
+shot section-6
+press r1
+wait 3
+shot section-7
+press r1
+wait 3
+shot section-8
+press r1
+wait 3
+shot section-9
+press r1
+wait 3
+shot section-10
+quit

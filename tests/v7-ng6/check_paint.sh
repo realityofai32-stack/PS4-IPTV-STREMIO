@@ -29,7 +29,7 @@ CL='-DHOST_CL_FILE="../../src/player/gpu/paint.cl"'
 g++ $FLAGS $ASAN "$CL" tests/v7-ng6/test_paint.cpp $SOURCES -o "$out/test_paint"
 "$out/test_paint"
 PAINTER="tests/v7-ng6/test_painter.cpp src/player/gpu/painter.cpp src/player/gpu/painter_motion.cpp src/player/gpu/painter_restore.cpp src/player/gpu/painter_select.cpp src/player/gpu/motion_plan.cpp src/player/gpu/frame_pool.cpp src/player/enhance/pipeline.cpp src/player/enhance/restoration.cpp
-    src/player/enhance/task_pool.cpp src/player/bench/gpu_bench.cpp src/player/enhance/session.cpp src/player/enhance/capture.cpp src/core/hash.cpp"
+    src/player/enhance/task_pool.cpp src/player/bench/gpu_bench.cpp src/player/enhance/session.cpp src/player/enhance/repeats.cpp src/player/enhance/capture.cpp src/core/hash.cpp"
 g++ $FLAGS $ASAN "$CL" $PAINTER $SOURCES -o "$out/test_painter"
 "$out/test_painter"
 # NG27: without sanitizers the simulated GPU takes ~3 ms a picture: the scheduling's timing checks always apply there

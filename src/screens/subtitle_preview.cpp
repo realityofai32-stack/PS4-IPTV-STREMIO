@@ -10,6 +10,7 @@
 #include "../ui/theme.h"
 #include "../ui/widgets.h"
 
+
 using namespace c2d;
 using i18n::tr;
 
@@ -45,6 +46,7 @@ namespace screens {
         screen = scene(this, FloatRect(0, 0, w, screenH));
         actualLabel = ui::label(this, tr("subtitle.preview_actual"), theme::LABEL - 2, 0, screenH + GAP, ui::Weight::Regular,
                                 theme::textMuted());
+        actualLabel->setMaxWidth(w);
         strip = scene(this, FloatRect(0, stripY, w, stripH));
         for (Layer *l: {&small, &actual}) {
             l->shape = new RectangleShape(FloatRect(0, 0, 1, 1));

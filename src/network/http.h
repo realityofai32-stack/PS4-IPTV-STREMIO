@@ -19,9 +19,12 @@ namespace http {
 
     struct Request {
         std::string url;
-        long connectTimeoutMs = 8000;
-        long totalTimeoutMs = 30000;
-        long stallTimeoutS = 15;        // abort if no data for this long
+        // UI9: real seconds on the console too (platform/curl_clock.cpp; before, libcurl counted the app's processor
+        // time there: five times as patient in the menus, several times less while a film played). So they say what a
+        // slow line or a slow add-on may take, not what a good one takes
+        long connectTimeoutMs = 15000;
+        long totalTimeoutMs = 60000;
+        long stallTimeoutS = 30;        // abort if no data for this long
         size_t maxBytes = 64u * 1024 * 1024;
         CancelFlag cancel;
         std::string userAgent;          // "" = the app's (globalInit)
@@ -41,6 +44,9 @@ namespace http {
         std::function<bool(const char *data, size_t size)> sink;
         // receive speed cap in bytes per second (0 = none): a big background download leaves the stream room
         long maxBytesPerSecond = 0;
+        // UI7: nobody waits for it (a guide, pictures ahead): it gives way to a stream (setLine) and does not ask for a
+        // large receive buffer, so it takes little of the connection beside anything else
+        bool background = false;
         // POST with this body (the Content-Type goes in `headers`); "" with post = false: GET. A POST is never
         // redirected (Error::Redirect): the caller posts to the address a GET already resolved.
         bool post = false;
@@ -83,6 +89,14 @@ namespace http {
 
         bool ok() const { return error == Error::None && status >= 200 && status < 300; }
     };
+
+    // UI7: what the stream leaves of the connection. Background requests that run get about 64 KB/s while it opens or
+    // waits for data (Needed), about 400 KB/s beside one that plays with a reserve (Shared), and no limit without one
+    enum class Line { Free, Shared, Needed };
+
+    void setLine(Line line);
+
+    Line line();
 
     // Once at startup, on the main thread. caBundle: path of the PEM CA bundle (may be empty).
     bool globalInit(const std::string &caBundle, const std::string &userAgent);

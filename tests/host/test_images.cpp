@@ -591,58 +591,22 @@ TEST(image_large_art_sizes_and_gpu_budget) {
     CHECK(bd.w == 1280 && bd.h == 720 && bd.bytes == 1280ll * 720 * 4);   // 3.52 MiB
     CHECK(bd.bytes < 4 * MiB);                     // below v3's single 1024 x 1024 page
     CHECK(page(1280, 720, false).w == 2048 && page(1280, 720, false).bytes == 8 * MiB);   // why exact
-    // at most two in memory: <= 7.03 MiB, never more than v3's 2 x 4 MiB, ~15 % of the 48 MiB image budget
-    CHECK(MAX_BACKDROPS == 2 && MAX_BACKDROPS * bd.bytes <= 8 * MiB);
-    CHECK(MAX_BACKDROPS * bd.bytes * 100 / (48 * MiB) < 15);
-    // drawn over the 1320 x 800 Home hero (cover): 1.11x (v3: 1.39x)
-    float cover = std::max(1320.0f / BACKDROP.w, 800.0f / BACKDROP.h);
-    CHECK(cover > 1.10f && cover < 1.12f);
+    // five in memory (Discover: the focused title's, its neighbours', the shelf below's) are a quarter of the budget
+    // at most: the posters keep their room
+    CHECK(MAX_BACKDROPS == 5 && MAX_BACKDROPS * bd.bytes < 18 * MiB && MEMORY_BYTES == 64 * MiB);
+    CHECK(MAX_BACKDROPS * bd.bytes * 100 / MEMORY_BYTES < 28);
     // the transient decode buffer of the largest accepted source stays bounded (worker, freed at once)
     CHECK((int64_t) BACKDROP_MAX_SOURCE * BACKDROP_MAX_SOURCE * 4 <= 16 * MiB);
-    // the hero poster: 512 x 768 (2:3) exact = 1.5 MiB, less than v3's 400 x 600 PosterLarge page (512 x 1024)
-    CHECK(HERO_POSTER.w * 3 == HERO_POSTER.h * 2);
-    Page hp = page(HERO_POSTER.w, HERO_POSTER.h, true);
-    CHECK(hp.bytes == 512ll * 768 * 4 && hp.bytes < page(400, 600, false).bytes);
-    CHECK(page(400, 600, false).w == 512 && page(400, 600, false).h == 1024);
-    // the Home hero holds one of them at a time: <= 3.52 MiB (v3: 4 MiB backdrop page + 2 MiB poster page)
-    CHECK(std::max(bd.bytes, hp.bytes) < 4 * MiB);
-    // prepare() never enlarges: a 300 x 450 provider poster stays 300 x 450 in the 512 x 768 box
-    Size kept = fitInside(300, 450, HERO_POSTER.w, HERO_POSTER.h, false);
-    CHECK(kept.w == 300 && kept.h == 450);
-    Size big = fitInside(600, 900, HERO_POSTER.w, HERO_POSTER.h, false);
-    CHECK(big.w == 512 && big.h == 768);
+    // the pages' posters are exact as well: under half of the page they would need
+    CHECK(page(214, 321, true).bytes == 214ll * 321 * 4 && page(214, 321, false).bytes == 256ll * 512 * 4);
+    // prepare() never enlarges: a 200 x 300 provider poster stays 200 x 300 in the grid's box
+    Size kept = fitInside(200, 300, 214, 321, false);
+    CHECK(kept.w == 200 && kept.h == 300);
+    Size big = fitInside(600, 900, 214, 321, false);
+    CHECK(big.w == 214 && big.h == 321);
     Size wide = fitInside(1920, 1080, BACKDROP.w, BACKDROP.h, false);
     CHECK(wide.w == 1280 && wide.h == 720);
     CHECK(page(0, 10, true).bytes == 0);
-}
-
-TEST(image_average_color) {
-    Image img;
-    img.w = 200;
-    img.h = 300;
-    img.rgba.assign((size_t) img.w * img.h * 4, 0);
-    for (int y = 0; y < img.h; y++) {
-        for (int x = 0; x < img.w; x++) {
-            uint8_t *p = &img.rgba[((size_t) y * img.w + x) * 4];
-            bool left = x < img.w / 2;
-            p[0] = left ? 200 : 100;
-            p[1] = left ? 100 : 50;
-            p[2] = 20;
-            p[3] = 255;
-        }
-    }
-    Average a = averageColor(img);
-    CHECK(std::fabs(a.r - 150) < 3 && std::fabs(a.g - 75) < 2 && std::fabs(a.b - 20) < 0.5f);
-    // transparent pixels do not count (a logo's empty margin does not darken it)
-    for (int y = 0; y < img.h; y++) {
-        for (int x = img.w / 2; x < img.w; x++) {
-            img.rgba[((size_t) y * img.w + x) * 4 + 3] = 0;
-        }
-    }
-    a = averageColor(img);
-    CHECK(std::fabs(a.r - 200) < 0.5f && std::fabs(a.g - 100) < 0.5f);
-    Average none = averageColor(Image());
-    CHECK(none.r == 0 && none.g == 0 && none.b == 0);
 }
 
 TEST(image_real_provider_logos) {

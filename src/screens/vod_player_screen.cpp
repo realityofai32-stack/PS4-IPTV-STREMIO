@@ -81,6 +81,19 @@
 #include "../torrent/mpv_bridge.h"
 #include "../app/player_steps.h"
 #include "../app/system_ui_pause.h"
+#include "../ui2/art_book.h"
+#include "../ui2/opening.h"
+#include "../ui2/parts.h"
+#include "../ui2/shapes.h"
+#include "../ui2/title_art.h"
+#include "../ui2/ui2.h"
+
+#include "../ui2/patience.h"
+#include "../ui2/glass.h"
+#include "../ui2/receive_buffer.h"
+// the player waits for data as ui2/patience.h says, and asks for a larger receive buffer (ui2/receive_buffer.h)
+#define POLICY(preset) patience::policy(preset, false)
+#define OPEN_OPTIONS(url, start) withReceiveBuffer(openOptions(start), url)
 
 using namespace c2d;
 using namespace iptv;
@@ -170,27 +183,7 @@ namespace {
     // i18n-exempt-end
 
 #ifdef PS4IPTV_ENGINEERING   // NG26: the recovery state is in the engineering detail only
-    const char *statusKey(stability::Status s) {
-        switch (s) {
-            case stability::Status::Opening:
-                return "recovery.status.opening";
-            case stability::Status::Playing:
-                return "recovery.status.playing";
-            case stability::Status::Buffering:
-                return "recovery.status.buffering";
-            case stability::Status::Reconnecting:
-                return "recovery.status.reconnecting";
-            case stability::Status::Refused:
-                return "recovery.status.refused";
-            default:
-                return "recovery.status.failed";
-        }
-    }
 
-    const char *stabilityKey(StabilityPreset p) {
-        return p == StabilityPreset::Fast ? "stability.fast" : p == StabilityPreset::MaxStability ? "stability.max"
-                                                                                                  : "stability.balanced";
-    }
 #endif
 
     std::string episodeTitle(const VodItem &it) {
@@ -237,6 +230,8 @@ namespace {
         }
 
         const char *name() const override { return "vod-player"; }
+
+        Arrival arrival() const override { return Arrival::None; }
 
         bool animating() const override { return true; }
 
@@ -337,6 +332,7 @@ namespace {
             if (verifyPending && !clipCheckPending && pb.started() && streamChosen < streamOptions.size()) {
                 verifyPending = false;
                 startedAt = now;
+                playedKey = currentKey;      // from now on a lost connection is opened again, not given up for the list
                 app.reliability().played(streamOptions[streamChosen].addonId);
                 const StreamInfo &si = pb.info();
                 quality::Verified v;
@@ -362,7 +358,9 @@ namespace {
                                            streamchoice::remember(streamOptions[streamChosen], !pickedStream.empty(),
                                                                   clockx::unixNow()));
             }
-            if (pendingStart && firstOptionAt >= 0 && now - firstOptionAt >= WANTED_WAIT) {
+            // the stream chosen for this playback is waited for longer than a remembered one: only the list follows it
+            const double wantedWait = currentKey.empty() && pickedStream.empty() ? WANTED_WAIT : CHOSEN_WAIT;
+            if (pendingStart && firstOptionAt >= 0 && now - firstOptionAt >= wantedWait) {
                 startAddonStream("its add-on did not answer in time");   // log reason i18n-exempt
             }
             if (pb.subtitlesDisabledByRenderer() && !subtitleWarningShown) {
@@ -374,6 +372,7 @@ namespace {
                 dolbyWarningShown = true;
                 app.toast(tr("player.dv_profile5"), ToastKind::Error);
             }
+            askCatalog(now);
             completeQueue();
             retryAwaitingInfo();
             if ((!finished || countdown.afterEnd()) && updateCountdown()) {
@@ -401,6 +400,8 @@ namespace {
             if (hud::shouldAutoHide(h, now) || (choosing && overlayVisible)) {
                 setOverlay(false);   // 1.1.0: nothing of the player shows through the start's source sheet
             }
+            openingPage->tick(now);
+            glass->tick(now);
             if (now - lastRefresh >= 0.25) {
                 lastRefresh = now;
                 refresh(now);
@@ -512,7 +513,7 @@ namespace {
                         ContentType t = isEpisode() ? ContentType::Series : ContentType::Movie;
                         const std::string &id = isEpisode() ? it.seriesId : it.id;
                         bool on = app.library().toggleFavorite(t, id);
-                        app.favoriteChanged(t, id, on);
+                        app.favoriteChanged(t, id, on, isEpisode() ? it.seriesName : it.title, it.image);
                         app.saveLibrary();
                         app.toast(tr(on ? "favorites.added" : "favorites.removed"));
                         setOverlay(true);
@@ -525,6 +526,9 @@ namespace {
         }
 
     private:
+        enum class Row;
+        struct PanelRow;
+        struct PanelItem;
         const VodItem &item() const { return queue[(size_t) index]; }
 
         bool isEpisode() const { return item().type == ContentType::Series; }
@@ -578,8 +582,9 @@ namespace {
             currentKey.clear();
             fallbacks = 0;
             const Settings &s = app.settings().get();
-            preset = s.stability;
-            recovery.begin(stability::policy(preset), s.retryOnStall, false, app.now());
+            // Settings > Internet speed: on a slow connection a film holds more before it plays on (as Maximum stability)
+            preset = s.connection == connection::Choice::Slow ? connection::rulesOf(s.connection).films : s.stability;
+            recovery.begin(POLICY(preset), s.retryOnStall, false, app.now());
             // exactly the saved position (no seconds subtracted), when resuming an item in progress
             double start = tracker.begin(item(), resume && s.resumeVod, app.now());
             LOG_I("player", "%s %s (%s, %s), %s, stability %s, aspect %s, crop %s, zoom %d%%",
@@ -603,6 +608,8 @@ namespace {
             const bool fromStorage = cur.streamUrl.empty() && (!cur.localPath.empty() || cur.localMedia);
             pb.setBufferKind(fromStorage ? bufferpolicy::Kind::Local : bufferpolicy::Kind::Vod, preset);
             pb.applyOptions(substyle::mpvOptions(s.subtitleStyle));
+            subtitleLift = 0;
+            liftSubtitles();
             // precise absolute seeks for the resume start (mpv 0.34.1 default, set explicitly against configs)
             pb.applyOptions({{"hr-seek", "default"}});
             pb.applyOptions(display::mpvOptions(geometry, (int) theme::SCREEN_W, (int) theme::SCREEN_H));
@@ -636,7 +643,7 @@ namespace {
                     pb.failBeforeOpen(tr("media.signed_out"), "media server not signed in", false);   // i18n-exempt
                 } else {
                     playSessionId = std::to_string(clockx::unixNow()) + "-" + it.id;
-                    pb.open(url, container, openOptions(start));
+                    pb.open(url, container, OPEN_OPTIONS(url, start));
                     reportServer(mediabrowser::Report::Start, start);
                 }
                 video->resetFrameStats();
@@ -653,7 +660,7 @@ namespace {
                 typed.url = url;
                 openHttp(typed, start, container);
             } else {
-                pb.open(url, container, openOptions(start));
+                pb.open(url, container, OPEN_OPTIONS(url, start));
             }
             video->resetFrameStats();
         }
@@ -669,7 +676,10 @@ namespace {
                 p.setUserAgent(o.userAgent);
                 p.setRequestHeaders(o.headers);
                 p.setHlsLimit(hlsLimit);
-                p.open(o.url, container, openOptions(start));
+                Playback::OpenOptions opts = OPEN_OPTIONS(o.url, start);
+                opts.ownReader = hlsLimit == 0 && !streamfacts::looksLikeHls(o.url);   // UI8A
+                opts.fileName = o.filename;
+                p.open(o.url, container, opts);
                 refresh(app.now());
             };
             if (!streamfacts::looksLikeHls(o.url)) {
@@ -686,6 +696,11 @@ namespace {
                 }
                 openNow(best >= 0 ? c.master.variants[(size_t) best].bandwidth : 0);
             });
+        }
+
+        static Playback::OpenOptions withReceiveBuffer(Playback::OpenOptions o, const std::string &url) {
+            o.extraLoadOptions = receivebuffer::option(url);
+            return o;
         }
 
         Playback::OpenOptions openOptions(double start) {
@@ -1223,7 +1238,8 @@ namespace {
                     return;   // another item started meanwhile
                 }
                 onAddonStreams(u);
-            });
+                // UI8A: another try (a reconnect, a source that did not open) asks again: addresses can expire
+            }, currentKey.empty() && triedUrls.empty() ? StremioService::Asking::Normal : StremioService::Asking::Fresh);
         }
 
         size_t optionByKey(const std::string &key) const {
@@ -1290,16 +1306,8 @@ namespace {
         // the details page, else the one this title continues from (the stream that played for it; an episode: the
         // series' release). streamOptions.size(): none of them is there (the viewer picks in the source sheet)
         size_t wantedStream() const {
-            size_t c = optionByKey(currentKey);
-            if (c >= streamOptions.size()) {
-                c = optionByKey(pickedStream);
-            }
-            if (c >= streamOptions.size()) {
-                const VodItem &it = item();
-                c = streamchoice::continuing(streamOptions, app.streamPrefs().item(it.id),
-                                             isEpisode() ? app.streamPrefs().series(it.seriesId) : nullptr);
-            }
-            return c;
+            return streamchoice::wanted(streamOptions, currentKey, pickedStream, app.streamPrefs().item(item().id),
+                                        isEpisode() ? app.streamPrefs().series(item().seriesId) : nullptr);
         }
 
         // the stream wanted can still arrive: the add-on it came from has not answered yet (a season pack: any add-on)
@@ -1340,6 +1348,10 @@ namespace {
             }
             const size_t c = wantedStream();
             if (c >= streamOptions.size()) {
+                if (!currentKey.empty() || !pickedStream.empty()) {
+                    app.toast(tr("source.choose_again"));   // the stream chosen for this playback is no longer offered
+                    currentKey.clear();
+                }
                 chooseSource(why, false);   // 1.1.0: nothing remembered for this title (or it is gone): the viewer picks
                 return;
             }
@@ -1414,13 +1426,14 @@ namespace {
             streamChosen = c;
             currentKey.clear();
             if (!addonStarted) {
+                recovery.begin(POLICY(preset), app.settings().get().retryOnStall, false, app.now());
                 LOG_I("player", "add-on streams: %zu from %zu add-ons, stream %zu picked", streamOptions.size(),
                       addonStates.size(), c + 1);
                 playOption(addonStartPos, addonContainer);
                 return;
             }
             cancelSubtitleLoads();   // picked again after a stream that could not be opened: from where it stood
-            recovery.begin(stability::policy(preset), app.settings().get().retryOnStall, false, app.now());
+            recovery.begin(POLICY(preset), app.settings().get().retryOnStall, false, app.now());
             playOption(tracker.position(), addonContainer);
             video->resetFrameStats();
         }
@@ -1434,6 +1447,7 @@ namespace {
             triedKeys.insert(currentKey);
             startedAt = -1;
             stalls = 0;
+            flow.begin(app.now());
             streamSubtitles = o.subtitles;
             streamVideo = {o.filename, o.videoSize, o.videoHash};
             verifyPending = true;
@@ -1732,7 +1746,7 @@ namespace {
                 manualSub = -2;
             }
             cancelSubtitleLoads();
-            recovery.begin(stability::policy(preset), app.settings().get().retryOnStall, false, app.now());
+            recovery.begin(POLICY(preset), app.settings().get().retryOnStall, false, app.now());
             std::string container = item().extension.empty() ? "VOD" : item().extension;
             for (auto &ch: container) {
                 ch = (char) toupper((unsigned char) ch);
@@ -1762,7 +1776,7 @@ namespace {
             LOG_I("player", "another track of an HLS film: opened again at %.3fs", at);
             closePanel();
             cancelSubtitleLoads();
-            recovery.begin(stability::policy(preset), app.settings().get().retryOnStall, false, app.now());
+            recovery.begin(POLICY(preset), app.settings().get().retryOnStall, false, app.now());
             if (addonStarted && streamChosen < streamOptions.size()) {
                 std::string container = item().extension.empty() ? "VOD" : item().extension;
                 for (auto &ch: container) {
@@ -1807,7 +1821,7 @@ namespace {
                     return;
                 }
                 p.setUserAgent(r.userAgent);
-                p.open(r.url, container, openOptions(start));
+                p.open(r.url, container, OPEN_OPTIONS(r.url, start));
                 refresh(app.now());
             };
             if (!isEpisode()) {
@@ -1927,6 +1941,9 @@ namespace {
         }
 
         void supervise(double now) {
+            if (choosing) {
+                return;   // the viewer reads the source list: nothing is opened again or given up behind it
+            }
             if (pollTorrent(now)) {
                 return;   // NG27: the torrent is still preparing (its own time limits; nothing for the recovery yet)
             }
@@ -1967,11 +1984,20 @@ namespace {
                     o.sinceOpen = pb.openSeconds(now);
                     break;
             }
+            // patience.h: what arrives is not interrupted, however slowly it comes
+            const bool played = !currentKey.empty() && playedKey == currentKey;
+            if (o.phase == stability::Phase::Opening && o.sinceOpen < flowOpen) {
+                flow.begin(now);        // another open
+            }
+            flowOpen = o.phase == stability::Phase::Opening ? o.sinceOpen : patience::NEVER;
+            flow.sample(pb.info().cache.cacheEnd, pb.info().cache.totalBytes, now);
+            o.dataArriving = flow.arriving(now);
+            o.sinceOpen = patience::opening(o.sinceOpen, flow, POLICY(preset), now);
             // an add-on stream that never showed a picture: the next source first (the retry rules after that)
-            if (addonStarted && !o.hadFrame && !finished) {
+            if (addonStarted && !o.hadFrame && !finished && !played) {
                 bool failedOpen = o.phase == stability::Phase::Failed || o.phase == stability::Phase::Ended
                                   || (o.phase == stability::Phase::Opening
-                                      && o.sinceOpen > stability::policy(preset).openTimeout);
+                                      && o.sinceOpen > POLICY(preset).openTimeout);
                 // i18n-exempt-begin: log reasons
                 const char *why = o.phase == stability::Phase::Opening ? "no picture in time"
                                   : o.phase == stability::Phase::Ended ? "stream ended" : "playback error";
@@ -1996,7 +2022,7 @@ namespace {
                     && relinks.allow(lost, startedAt < 0 ? 0 : now - startedAt)) {
                     LOG_I("player", "the stream's link was refused or is gone: asking for a fresh one at %.3fs",
                           tracker.position());
-                    recovery.begin(stability::policy(preset), app.settings().get().retryOnStall, false, now);
+                    recovery.begin(POLICY(preset), app.settings().get().retryOnStall, false, now);
                     open(tracker.position());
                     return;
                 }
@@ -2068,14 +2094,17 @@ namespace {
             if (next) {
                 const VodItem &n = queue[(size_t) nextIdx];
                 endText->setText(fmt::episodeCode(n.season, n.episode) + "  " + episodeTitle(n));
-                setCentredHints(endHints, {{A::Confirm, tr("player.play_next")}, {A::Back, tr("common.back")}});
+                endHints->setHints({{A::Confirm, tr("player.play_next")}, {A::Back, tr("common.back")}});
             } else {
                 endText->setText(isEpisode() ? item().seriesName : item().title);
-                setCentredHints(endHints, {{A::Confirm, tr("player.watch_again")}, {A::Back, tr("common.back")}});
+                endHints->setHints({{A::Confirm, tr("player.watch_again")}, {A::Back, tr("common.back")}});
             }
             endPanel->setVisibility(Visibility::Visible);
             centre->setVisibility(Visibility::Hidden);
             setOverlay(false);
+            openingPage->leave();
+            glass->setShown(false);
+            endTitle->setWeight(ui::titleCovers(endTitle->getText()) ? ui::Weight::Title : ui::Weight::SemiBold);
         }
 
         void endInput(const InputEvent &e) {
@@ -2163,6 +2192,8 @@ namespace {
         // once per item: the episode after this one (app/auto_next.h), from the catalog already in memory
         void resolveNext() {
             nextIdx = -1;
+            nextPictures.clear();
+            setNextPicture(nullptr);
             if (!isEpisode()) {
                 return;
             }
@@ -2181,15 +2212,16 @@ namespace {
             if (!info && !app.session().offline && (cur.profileId.empty() || cur.profileId == app.session().profile.id)) {
                 catalogWanted = true;
                 vodGen = app.vod().generation();
-                if (catalogRequested != cur.seriesId) {
-                    catalogRequested = cur.seriesId;
-                    LOG_I("player", "series details not in memory: requesting them once for the next episode");
-                    app.vod().requestSeriesInfo(app.session().profile, cur.seriesId);
-                }
+                // asked by askCatalog() when the episode has its reserve
             }
             if (nextIdx >= 0) {
                 const VodItem &n = queue[(size_t) nextIdx];
-                nextText->setText(fmt::episodeCode(n.season, n.episode) + "  \xC2\xB7  " + episodeTitle(n));
+                nextText->setText(episodeTitle(n));
+                nextLine->setText(tr("detail.season_number", {std::to_string(n.season)}) + "  \xC2\xB7  " + tr("episode.code_short", {std::to_string(n.season), std::to_string(n.episode)}));
+                nextNumber->setText(std::to_string(n.episode));
+                nextPictures = autonext::cardPictures(n, info.get(), ui2::artOf(app, ui2::ArtBook::series(n.seriesId)));
+                nextPicture = 0;
+                nextPictureWanted = false;
                 LOG_I("player", "next episode: %s (S%02dE%02d%s, %s)", logId(n.id).c_str(), n.season, n.episode,
                       n.localPath.empty() ? "" : ", downloaded", info ? "catalog" : "queue order");
             } else {
@@ -2223,6 +2255,33 @@ namespace {
         }
 
         // the series' catalog arrived while this episode plays: the same queue the other entry points build
+        // UI7: a series' details can be half a megabyte from a server that takes ten seconds for them (UI6A's console log:
+        // they and the episode opened together, and the first picture came after 19 s). They are only for what follows
+        // this episode: asked once it plays with a reserve, or a minute after its first picture, or near its end
+        void askCatalog(double t) {
+            const VodItem &cur = item();
+            if (!catalogWanted || finished || catalogRequested == cur.seriesId || app.session().offline) {
+                return;
+            }
+            const Playback &pb = app.playback();
+            const StreamInfo &si = pb.info();
+            const bool storage = cur.streamUrl.empty() && (!cur.localPath.empty() || cur.localMedia);
+            if (pb.state() != PlaybackState::Playing && pb.state() != PlaybackState::Paused) {
+                catalogSince = -1;
+                return;
+            }
+            if (catalogSince < 0) {
+                catalogSince = t;
+            }
+            const double left = si.duration > 0 ? si.duration - si.position : 1e9;
+            if (!storage && si.cacheSeconds < CATALOG_RESERVE && t - catalogSince < CATALOG_LATEST && left > CATALOG_NEAR_END) {
+                return;
+            }
+            catalogRequested = cur.seriesId;
+            LOG_I("player", "series details not in memory: requesting them once for the next episode (%.0f s ahead)", si.cacheSeconds);
+            app.vod().requestSeriesInfo(app.session().profile, cur.seriesId);
+        }
+
         void completeQueue() {
             if (!catalogWanted || finished || app.vod().generation() == vodGen) {
                 return;
@@ -2305,6 +2364,18 @@ namespace {
             if (!finished) {
                 logEndApproach(f, position, duration);
             }
+            // the card's picture: asked for a little before the card, once; what the details page showed is there at once
+            if (f.hasNext && (countdown.visible() || (f.running && f.remaining >= 0 && f.remaining <= f.showRemaining + 60))) {
+                loadNextPicture();
+            }
+            // UI8A: its sources too, some minutes before the end: the next episode then opens without that wait
+            if (f.hasNext && f.running && f.remaining >= 0 && f.remaining <= f.showRemaining + 150
+                && nextIdx < (int) queue.size()) {
+                const VodItem &n = queue[(size_t) nextIdx];
+                if (n.localPath.empty() && n.streamUrl.empty() && !n.localMedia) {
+                    app.sources().addons().restingOn(app.session().profile, n.type == ContentType::Series, n.id, app.now());
+                }
+            }
             bool wasVisible = countdown.visible();
             if (countdown.update(f)) {
                 LOG_I("player", "next episode card: countdown finished (%.1f s left in the file)", f.remaining);
@@ -2325,13 +2396,12 @@ namespace {
                     nextShownSeconds = countdown.seconds();   // the number changes once per second, not per frame
                     nextCount->setText(tr("player.next_seconds", {std::to_string(nextShownSeconds)}));
                 }
-                // the thin bar fills smoothly over the card's 7 seconds; the card slides in from the right
-                namespace P = layout::player;
-                float w = std::round((P::NEXT_W - 2 * P::NEXT_PAD) * countdown.fraction());
-                nextFill->setSize(std::max(P::NEXT_BAR_H, w), P::NEXT_BAR_H);
-                double t = std::min(1.0, (f.now - nextShownAt) / P::NEXT_SLIDE_SECONDS);
+                // the thin bar fills smoothly over the card's 7 seconds; the card rises into its place
+                namespace H = ui2::hud;
+                double t = std::min(1.0, (f.now - nextShownAt) / H::NEXT_RISE_SECONDS);
                 float ease = (float) (1 - (1 - t) * (1 - t) * (1 - t));
-                nextPanel->setPosition(std::round(P::NEXT_X + P::NEXT_SLIDE * (1 - ease)), P::NEXT_Y);
+                nextFill->setSize(std::round(nextTrack->getSize().x * countdown.fraction()), 4);
+                nextPanel->setPosition(nextPanel->getPosition().x, std::round(H::NEXT_Y + H::NEXT_RISE * (1 - ease)));
             } else if (wasVisible) {
                 showNextPanel(false);   // seeked back / stopped running normally: the normal controls are back
                 refresh(app.now());
@@ -2367,84 +2437,66 @@ namespace {
             startItem(target, true);
         }
 
+        // the next episode's own picture; one that cannot be loaded gives way to the next best, and without any the card
+        // shows the episode's number as it is
+        void loadNextPicture() {
+            if (nextArt->hasPicture() || nextCover->hasPicture() || !app.images().enabled()) {
+                return;
+            }
+            while (nextPicture < nextPictures.size()) {
+                const std::string &url = nextPictures[nextPicture];
+                const ImageKind kind = nextUpright ? ImageKind::PosterGrid : ImageKind::Wide;
+                if (const std::shared_ptr<ImageSet> set = app.images().get(kind, url)) {
+                    if (nextUpright || !autonext::upright(set->source.x, set->source.y)) {
+                        setNextPicture(set);
+                        redraw();
+                        return;
+                    }
+                    nextUpright = true;             // a cover: asked for again at a cover's size (from the disk)
+                    nextPictureWanted = false;
+                    continue;
+                }
+                if (!nextPictureWanted) {
+                    nextPictureWanted = true;
+                    app.images().want({ImageRequest{kind, url}});
+                    return;
+                }
+                if (!app.images().failed(kind, url)) {
+                    return;   // on its way
+                }
+                nextPicture++;
+                nextUpright = nextPictureWanted = false;
+            }
+        }
+
+        void setNextPicture(const std::shared_ptr<ImageSet> &set) {
+            const bool tall = set != nullptr && nextUpright;
+            nextArt->set("", tall ? nullptr : set, true);
+            nextCover->set("", tall ? set : nullptr, true);
+            if (set == nullptr) {
+                nextUpright = false;
+            }
+            layoutNextCard(tall);
+        }
+
         void showNextPanel(bool shown) {
             if (!shown) {
                 nextShownSeconds = -1;
             } else if (!nextPanel->isVisible()) {
-                nextShownAt = app.now();   // slide in from here
-                nextPanel->setPosition(layout::player::NEXT_X + layout::player::NEXT_SLIDE, layout::player::NEXT_Y);
+                nextShownAt = app.now();   // it rises from here
+                nextPanel->setPosition(nextPanel->getPosition().x, ui2::hud::NEXT_Y + ui2::hud::NEXT_RISE);
             }
             nextPanel->setVisibility(shown ? Visibility::Visible : Visibility::Hidden);
         }
 
-        // The Next Episode card, bottom right (layout::player NEXT_*), on a near-black translucent surface:
-        //   NEXT EPISODE                         7s
-        //   S02E05 · Episode title
-        //   [(X) Play now]   (O) Watch credits
-        //   ━━━━━━━━━━━━━━━━━━━━━━━──────────────────   (the countdown: a thin accent bar)
-        // Text only (no artwork is fetched for it); the glyphs follow the device in use.
-        void buildNextPanel() {
-            namespace P = layout::player;
-            const float inner = P::NEXT_W - 2 * P::NEXT_PAD;
-            nextPanel = ui::box(this, FloatRect(P::NEXT_X, P::NEXT_Y, P::NEXT_W, P::NEXT_H), theme::overlayPanel(),
-                                theme::RADIUS);
-            nextPanel->setOutlineColor(theme::divider());
-            nextPanel->setOutlineThickness(1);
-            ui::label(nextPanel, tr("player.next_eyebrow"), theme::CAPTION, P::NEXT_PAD, 16, ui::Weight::SemiBold,
-                      theme::textSecondary());
-            nextCount = ui::label(nextPanel, "", theme::CAPTION, 0, 16, ui::Weight::SemiBold, theme::textMuted());
-            nextCount->setAlign(ui::Align::Right, P::NEXT_W - P::NEXT_PAD);
-            nextText = ui::label(nextPanel, "", theme::BODY, P::NEXT_PAD, 46, ui::Weight::SemiBold, theme::textPrimary());
-            nextText->setMaxWidth(inner);
-            nextText->setMaxLines(1);
-            nextActions = new RectangleShape(FloatRect(P::NEXT_PAD, 90, inner, P::NEXT_BUTTON_H));
-            nextActions->setFillColor(theme::none());
-            nextPanel->add(nextActions);
-            layoutNextActions();
-            nextTrack = ui::box(nextPanel, FloatRect(P::NEXT_PAD, P::NEXT_H - 12 - P::NEXT_BAR_H, inner, P::NEXT_BAR_H),
-                                theme::progressTrack(), P::NEXT_BAR_H / 2);
-            nextFill = ui::box(nextTrack, FloatRect(0, 0, P::NEXT_BAR_H, P::NEXT_BAR_H), theme::accent(), P::NEXT_BAR_H / 2);
-            nextPanel->setVisibility(Visibility::Hidden);
-        }
-
-        // [glyph Play now] as the card's primary pill, then [glyph] Watch credits, for the device in use
+        // the next episode's card: Play now, Watch credits, as the device in use names its keys
         void layoutNextActions() {
-            namespace P = layout::player;
-            for (auto *c: nextActions->getChilds()) {
-                nextActions->remove(c);
-                delete c;
-            }
-            const auto device = actions::tracker().active();
-            const float h = P::NEXT_BUTTON_H;
-            const float glyph = 30;
-            auto *pill = ui::box(nextActions, FloatRect(0, 0, 10, h), theme::accent(), h / 2);
-            float x = 14;
-            float gw = ui::actionGlyph(pill, A::PlayNow, x, (h - glyph) / 2, glyph, device);
-            x += gw + 10;
-            auto *play = ui::label(pill, tr("player.next_play_now"), theme::LABEL, x, ui::Label::centerOffset(theme::LABEL, h),
-                                   ui::Weight::SemiBold, theme::onAccent());
-            x += play->width() + 18;
-            pill->setSize(x, h);
-            x += 22;
-            float cw = ui::actionGlyph(nextActions, A::WatchCredits, x, (h - glyph) / 2, glyph, device);
-            x += cw + 10;
-            ui::label(nextActions, tr(countdown.afterEnd() ? "common.cancel" : "player.watch_credits"), theme::LABEL, x,
-                      ui::Label::centerOffset(theme::LABEL, h), ui::Weight::Regular, theme::textSecondary());
-        }
-
-        // a row of hints centred in a panel (end of playback / retry)
-        void setCentredHints(ui::HintBar *bar, const screens::Hints &h) {
-            bar->setHints(h);
-            const float w = bar->getSize().x;
-            bar->setPosition(std::round((centre->getSize().x - std::min(w, bar->contentWidth())) / 2), bar->getPosition().y);
+            nextKeys->setHints({{A::PlayNow, tr("player.next_play_now")},
+                                {A::WatchCredits, tr(countdown.afterEnd() ? "common.cancel" : "player.watch_credits")}});
         }
 
         void onInputDeviceChanged() override {
             layoutNextActions();
-            for (ui::HintBar *b: {endHints, centreHints}) {
-                b->setPosition(std::round((centre->getSize().x - std::min(b->getSize().x, b->contentWidth())) / 2),
-                               b->getPosition().y);
-            }
         }
 
         void exit() {
@@ -2557,179 +2609,355 @@ namespace {
         }
 
         // ------------------------------------------------------------------ overlay
+        // ------------------------------------------------------------------ the picture's bands (V7 Final r2)
         void buildOverlay() {
-            namespace P = layout::player;
-            // design-references/playback.webp: everything sits at the bottom over one eased shade; NG26: only the
-            // current time stays at the top right (as in v0.5.0), over a light eased fade that has no band edge
-            top = ui::box(this, FloatRect(0, 0, theme::SCREEN_W, P::CLOCK_FADE_H), theme::none(), 0);
-            ui::fade(top, FloatRect(0, 0, theme::SCREEN_W, P::CLOCK_FADE_H), theme::overlay(), ui::Edge::Top);
-            clock = ui::label(top, "", theme::HEADING, 0, P::TITLE_Y + 4, ui::Weight::SemiBold, theme::textStrong());
+            namespace H = ui2::hud;
+            top = bands[0] = ui2::appear(this, FloatRect(0, 0, theme::SCREEN_W, H::CLOCK_H), theme::none(), 0, -12);
+            ui::fade(top, FloatRect(0, 0, theme::SCREEN_W, H::CLOCK_H), theme::overlay(), ui::Edge::Top);
+            clock = ui::label(top, "", theme::BODY, 0, H::CLOCK_Y, ui::Weight::SemiBold, theme::textStrong());
             clock->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
-            const float bh = theme::SCREEN_H - P::H_SHADE_Y;
-            bottom = ui::box(this, FloatRect(0, P::H_SHADE_Y, theme::SCREEN_W, bh), theme::none(), 0);
-            screens::hudShade(bottom, bh, 170, false);
-            const float oy = P::H_SHADE_Y;   // the bottom group's origin
-            // the times over the bar: position left, duration right
-            timeLabel = ui::label(bottom, "", theme::LABEL, theme::SAFE_X, P::H_TIME_Y - oy, ui::Weight::SemiBold);
-            durationLabel = ui::label(bottom, "", theme::LABEL, 0, P::H_TIME_Y - oy, ui::Weight::SemiBold);
+            bottom = bands[1] = ui2::appear(this, FloatRect(0, H::Y, theme::SCREEN_W, H::H), theme::none(), 0, 16);
+            auto *shade = ui::box(bottom, FloatRect(0, -H::SHADE_UP, theme::SCREEN_W, H::H + H::SHADE_UP), theme::none(), 0);
+            screens::hudShade(shade, H::H + H::SHADE_UP, H::SOLID, false);
+            title = ui::label(bottom, "", theme::HEADING, layout::SAFE_X, H::TITLE_Y, ui::Weight::SemiBold, theme::textStrong());
+            title->setMaxWidth(H::TITLE_W);
+            chips = ui::label(bottom, "", theme::LABEL, layout::SAFE_X, H::LINE_Y, ui::Weight::Regular, theme::textSecondary());
+            chips->setMaxWidth(H::TITLE_W);
+            timeLabel = ui::label(bottom, "", theme::BODY, 0, H::TIME_Y, ui::Weight::SemiBold, theme::textStrong());
+            durationLabel = ui::label(bottom, "", theme::BODY, 0, H::TIME_Y, ui::Weight::Regular, theme::textSecondary());
             durationLabel->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
-            const float barW = theme::CONTENT_W;
-            barTrack = ui::box(bottom, FloatRect(theme::SAFE_X, P::H_BAR_Y - oy, barW, P::H_BAR_H),
-                               theme::progressTrack(), P::H_BAR_H / 2);
-            // §8.3: what mpv holds (demuxer-cache-state seekable ranges), under the played part
+            barTrack = ui::box(bottom, FloatRect(layout::SAFE_X, H::BAR_Y, theme::CONTENT_W, H::BAR_H), theme::progressTrack(), 0);
             Color held = theme::textPrimary();
             held.a = 80;
             for (int i = 0; i < bufferstate::MAX_BAR_RANGES; i++) {
-                auto *r = ui::box(barTrack, FloatRect(0, 0, P::H_BAR_H, P::H_BAR_H), held, P::H_BAR_H / 2);
-                r->setVisibility(Visibility::Hidden);
+                auto *r = ui::box(barTrack, FloatRect(0, 0, H::BAR_H, H::BAR_H), held, 0);
+                ui2::show(r, false);
                 barBuffered.push_back(r);
             }
-            barFill = ui::box(barTrack, FloatRect(0, 0, P::H_BAR_H, P::H_BAR_H), theme::accent(), P::H_BAR_H / 2);
-            barThumb = new CircleShape(P::H_KNOB_R);
-            barThumb->setPointCount(20);
-            barThumb->setFillColor(theme::accent());
-            barThumb->setOrigin(Origin::Center);
-            barTrack->add(barThumb);
-            // the title and its line ("1080p · Paused") at the left
-            title = ui::label(bottom, "", theme::HEADING + 6, theme::SAFE_X, P::H_TITLE_Y - oy, ui::Weight::SemiBold,
-                              theme::textStrong());
-            title->setMaxWidth(560);
-            chips = ui::label(bottom, "", theme::LABEL, theme::SAFE_X, P::H_META_Y - oy, ui::Weight::Regular,
-                              theme::textSecondary());
-            chips->setMaxWidth(600);
-            subtitle = ui::label(bottom, "", theme::LABEL, 0, 0);   // (folded into the line above)
-            subtitle->setVisibility(Visibility::Hidden);
-            // the transport in the centre: back 10 s, play / pause, forward 10 s
-            const float cx = theme::SCREEN_W / 2;
-            const float cy = P::H_CONTROLS_CY - oy;
-            for (int i = 0; i < 3; i++) {
-                const float d = i == 1 ? P::H_PLAY_D : P::H_SKIP_D;
-                const float x = cx + (float) (i - 1) * P::H_SKIP_OFFSET - d / 2;
+            barFill = ui::box(barTrack, FloatRect(0, 0, 1, H::BAR_H), theme::accent(), 0);
+            barMark = ui2::slash(bottom, layout::SAFE_X, H::MARK_Y);
+            seekTag = ui::box(bottom, FloatRect(0, H::SEEK_Y, H::SEEK_W, H::SEEK_H), theme::focus(), theme::corner());
+            seekText = ui::label(seekTag, "", theme::BODY, 0, ui::Label::centerOffset(theme::BODY, H::SEEK_H), ui::Weight::SemiBold, theme::textStrong());
+            seekText->setAlign(ui::Align::Center, H::SEEK_W);
+            ui2::show(seekTag, false);
+            const ui::Pict picts[HUD_CONTROLS] = {ui::Pict::Replay10, ui::Pict::Play, ui::Pict::Forward10, ui::Pict::Audio, ui::Pict::Subtitles, ui::Pict::Picture};
+            for (int i = 0; i < HUD_CONTROLS; i++) {
                 HudControl &c = controls[i];
-                c.box = ui::box(bottom, FloatRect(x, cy - d / 2, d, d), theme::none(), d / 2);
-                c.box->setOutlineThickness(theme::FOCUS_RING);
-                const float is = i == 1 ? 32 : 40;
-                c.icon = new ui::Pictogram(i == 0 ? ui::Pict::Replay10 : i == 1 ? ui::Pict::Play : ui::Pict::Forward10,
-                                           is, theme::textPrimary());
-                c.icon->setPosition((d - is) / 2 + (i == 1 ? 3 : 0), (d - is) / 2);
+                c.box = ui::box(bottom, FloatRect(H::CTL_X + (float) i * (H::CTL_W + H::CTL_GAP), H::CTL_Y, H::CTL_W, H::CTL_H), theme::none(), theme::corner());
+                const float size = i == 1 ? 34 : i < 3 ? 32 : 28;
+                c.icon = new ui::Pictogram(picts[i], size, theme::textPrimary());
+                c.icon->setPosition(i < 3 ? (H::CTL_W - size) / 2 : H::CTL_PAD, (H::CTL_H - size) / 2);
                 c.box->add(c.icon);
+                if (i >= 3) {
+                    c.label = ui::label(c.box, "", theme::LABEL, H::CTL_PAD + 28 + 12, ui::Label::centerOffset(theme::LABEL, H::CTL_H), ui::Weight::SemiBold);
+                    c.label->setMaxWidth(H::CTL_TEXT);
+                }
             }
-            pauseIcon = new ui::Pictogram(ui::Pict::Pause, 32, theme::textPrimary());
-            pauseIcon->setPosition((P::H_PLAY_D - 32) / 2, (P::H_PLAY_D - 32) / 2);
+            pauseIcon = new ui::Pictogram(ui::Pict::Pause, 34, theme::textPrimary());
+            pauseIcon->setPosition((H::CTL_W - 34) / 2, (H::CTL_H - 34) / 2);
             controls[1].box->add(pauseIcon);
-            // the track buttons at the right: Audio, Subtitles, Video (each opens its menu over the HUD)
-            const ui::Pict picts[3] = {ui::Pict::Audio, ui::Pict::Subtitles, ui::Pict::Picture};
-            const char *names[3] = {"options.audio", "options.subtitles", "options.video"};
-            for (int i = 0; i < 3; i++) {
-                const float centre = layout::SAFE_RIGHT - P::H_TRACK_W / 2 - (float) (2 - i) * P::H_TRACK_PITCH;
-                HudControl &c = controls[3 + i];
-                c.box = ui::box(bottom, FloatRect(centre - P::H_TRACK_W / 2, P::H_TRACK_Y - oy, P::H_TRACK_W, P::H_TRACK_H),
-                                theme::none(), theme::RADIUS_BUTTON);
-                c.box->setOutlineThickness(theme::FOCUS_RING);
-                c.icon = new ui::Pictogram(picts[i], 32, theme::textPrimary());
-                c.icon->setPosition((P::H_TRACK_W - 32) / 2, (P::H_TRACK_H - 32) / 2);
-                c.box->add(c.icon);
-                c.label = ui::label(bottom, tr(names[i]), theme::LABEL, 0, P::H_TRACK_LABEL_Y - oy);
-                c.label->setAlign(ui::Align::Center, P::H_TRACK_W + 60);
-                c.label->setPosition(centre - (P::H_TRACK_W + 60) / 2, P::H_TRACK_LABEL_Y - oy);
-            }
             hints = new ui::HintBar();
             hints->setOwner(this);
-            // keyboard shortcuts that work without being shown in the HUD (the controller has them too)
             hints->setShortcuts({A::Info, A::Favorite, A::PreviousEpisode, A::SeekMinute});
-            hints->setPosition(theme::SAFE_X, layout::HINTS_Y - oy);
+            hints->setPosition(layout::SAFE_X, ui2::hints::Y - H::Y);
             bottom->add(hints);
+            glass = new ui2::Glass(this);
+            openingPage = new ui2::Opening(this);
+            openKeys = new ui::HintBar();
+            openKeys->setOwner(this);
+            openKeys->setPosition(layout::SAFE_X, ui2::hints::Y);
+            openingPage->add(openKeys);
+            openKeys->setHints({{A::Back, tr("common.cancel")}});
             refreshControls();
-
-            pausePill = ui::box(this, FloatRect((theme::SCREEN_W - 260) / 2, 460, 260, 90), theme::overlayPanel(), 45);
-            auto *pl = ui::label(pausePill, tr("player.paused"), theme::HEADING, 0, ui::Label::centerOffset(theme::HEADING, 90),
-                                 ui::Weight::SemiBold);
-            pl->setAlign(ui::Align::Center, 260);
-            pausePill->setVisibility(Visibility::Hidden);
-
-            pill = ui::box(this, FloatRect((theme::SCREEN_W - 460) / 2, 700, 460, 72), theme::overlayPanel(), 36);
-            pillText = ui::label(pill, tr("player.buffering"), theme::BODY, 84, ui::Label::centerOffset(theme::BODY, 72),
-                                 ui::Weight::SemiBold);
-            pillSpinner = new ui::Spinner(12);
-            pillSpinner->setPosition(30, (72 - 12) / 2);
-            pill->add(pillSpinner);
-            pill->setVisibility(Visibility::Hidden);
         }
 
         void buildCentre() {
-            const float w = 1160;
-            centre = ui::box(this, FloatRect((theme::SCREEN_W - w) / 2, 380, w, 300), theme::overlayPanel(),
-                             theme::RADIUS);
-            centreTitle = ui::label(centre, "", theme::HEADING, 0, 52, ui::Weight::SemiBold);
-            centreTitle->setAlign(ui::Align::Center, w);
-            centreTitle->setMaxWidth(w - 80);
-            centreText = ui::label(centre, "", theme::BODY, 0, 118, ui::Weight::Regular, theme::textSecondary());
-            centreText->setAlign(ui::Align::Center, w);
-            centreText->setMaxWidth(w - 80);
-            centreText->setMaxLines(2);
+            namespace H = ui2::hud;
+            const float w = H::ERROR_W - 2 * H::ERROR_PAD;
+            centre = ui2::appear(this, FloatRect(H::ERROR_X, H::ERROR_Y, H::ERROR_W, 250), theme::surface(), 0, 24);
+            centreTitle = ui::label(centre, "", theme::HEADING, H::ERROR_PAD, 40, ui::Weight::SemiBold, theme::textStrong());
+            centreTitle->setMaxWidth(w);
+            centreTitle->setMaxLines(3);
+            centreText = ui::label(centre, "", theme::BODY, H::ERROR_PAD, 0, ui::Weight::Regular, theme::textSecondary());
+            centreText->setMaxWidth(w);
+            centreText->setMaxLines(3);
             centreHints = new ui::HintBar();
             centreHints->setOwner(this);
-            centreHints->setPosition(0, 206);
             centreHints->setSize(w, layout::HINTS_H);
+            centreHints->setPosition(H::ERROR_PAD, 184);
             centre->add(centreHints);
-            spinner = new ui::Spinner(18);
-            spinner->setPosition((w - 18 * 3.6f) / 2, 230);
-            centre->add(spinner);
+            ui2::show(centre, false);
 
-            endPanel = ui::box(this, FloatRect((theme::SCREEN_W - w) / 2, 380, w, 300), theme::overlayPanel(),
-                               theme::RADIUS);
-            endTitle = ui::label(endPanel, "", theme::LABEL, 0, 50, ui::Weight::SemiBold, theme::accentText());
-            endTitle->setAlign(ui::Align::Center, w);
-            endText = ui::label(endPanel, "", theme::HEADING, 0, 100, ui::Weight::SemiBold);
-            endText->setAlign(ui::Align::Center, w);
-            endText->setMaxWidth(w - 80);
+            endPanel = ui2::appear(this, FloatRect(0, 0, theme::SCREEN_W, theme::SCREEN_H), theme::background(), 0, 24, 0.3);
+            endPanel->setCornersRadius(0);
+            endTitle = ui::label(endPanel, "", ui2::opening::TITLE, layout::SAFE_X, H::END_TITLE_Y, ui::Weight::Title, theme::textStrong());
+            endText = ui::label(endPanel, "", theme::BODY, layout::SAFE_X, H::END_TEXT_Y, ui::Weight::Regular, theme::textSecondary());
+            endText->setMaxWidth(theme::CONTENT_W);
             endHints = new ui::HintBar();
             endHints->setOwner(this);
-            endHints->setPosition(0, 206);
-            endHints->setSize(w, layout::HINTS_H);
+            endHints->setSize(theme::CONTENT_W, layout::HINTS_H);
+            endHints->setPosition(layout::SAFE_X, ui2::hints::Y);
             endPanel->add(endHints);
-            endPanel->setVisibility(Visibility::Hidden);
+            ui2::show(endPanel, false);
         }
 
-        void buildInfo() {
-            info = infoPanel.build(this, theme::SAFE_X, 120, false);   // NG26: the compact panel (screens::InfoPanel)
-            info->setVisibility(app.settings().get().showTechnicalInfo ? Visibility::Visible : Visibility::Hidden);
+        void buildPanel() {
+            namespace H = ui2::hud;
+            panel = panelIn = ui2::appear(this, FloatRect(H::MENU_X, 0, H::MENU_W, 100), theme::surface(), 0, 20);
+            panelTitle = ui::label(panel, "", theme::BODY, H::MENU_PAD + ui2::ROW_TEXT_X, 16 + ui::Label::centerOffset(theme::BODY, H::MENU_TITLE_H),
+                                   ui::Weight::SemiBold, theme::textSecondary());
+            panelTitle->setMaxWidth(H::MENU_W - 2 * (H::MENU_PAD + ui2::ROW_TEXT_X));
+            panelList = new ui::ListView(FloatRect(H::MENU_PAD, 16 + H::MENU_TITLE_H, H::MENU_W - 2 * H::MENU_PAD + ui::ScrollBar::WIDTH + ui::ScrollBar::GAP,
+                                                   H::MENU_ROWS * (H::MENU_ROW + H::MENU_GAP) - H::MENU_GAP), H::MENU_ROW, H::MENU_GAP, this);
+            panel->add(panelList);
+            panelKeys = new ui::HintBar();
+            panelKeys->setOwner(this);
+            panelKeys->setSize(H::MENU_W - 2 * (H::MENU_PAD + ui2::ROW_TEXT_X), layout::HINTS_H);
+            panel->add(panelKeys);
+            ui2::show(panel, false);
         }
 
-        // the HUD's buttons: the focused one (accent ring; the play button turns light), the one whose menu is open
+        // the next episode: its picture, title, what the buttons do, the seconds left on a line at the card's edge
+        void buildNextPanel() {
+            namespace H = ui2::hud;
+            nextPanel = ui2::appear(this, FloatRect(H::NEXT_X, H::NEXT_Y, H::NEXT_W, H::NEXT_H), theme::surface(), 44, 0);
+            nextArt = new ui2::Tile(nextPanel, FloatRect(H::NEXT_ART_X, H::NEXT_ART_Y, H::NEXT_ART_W, H::NEXT_ART_H));
+            nextCover = new ui2::Tile(nextPanel, FloatRect(0, 0, H::TALL_ART_W, H::TALL_H));
+            nextNumber = ui::label(nextPanel, "", ui2::opening::TITLE, H::NEXT_ART_X,
+                                   H::NEXT_ART_Y + ui::Label::centerOffset(ui2::opening::TITLE, H::NEXT_ART_H), ui::Weight::Title, theme::textMuted());
+            nextNumber->setAlign(ui::Align::Center, H::NEXT_ART_W);
+            nextEyebrow = ui::label(nextPanel, tr("player.next_eyebrow"), theme::CAPTION, 0, 0, ui::Weight::SemiBold, theme::accentText());
+            nextText = ui::label(nextPanel, "", theme::BODY, 0, 0, ui::Weight::SemiBold, theme::textStrong());
+            nextLine = ui::label(nextPanel, "", theme::CAPTION, 0, 0, ui::Weight::Regular, theme::textSecondary());
+            nextKeys = new ui::HintBar();
+            nextKeys->setOwner(this);
+            nextPanel->add(nextKeys);
+            nextCount = ui::label(nextPanel, "", theme::LABEL, 0, 0, ui::Weight::Regular, theme::textSecondary());
+            nextTrack = ui::box(nextPanel, FloatRect(0, H::NEXT_H - 4, H::NEXT_W, 4), theme::progressTrack(), 0);
+            nextFill = ui::box(nextTrack, FloatRect(0, 0, 1, 4), theme::accent(), 0);
+            layoutNextCard(false);
+            layoutNextActions();
+            ui2::show(nextPanel, false);
+        }
+
+        // The card has two shapes, after its picture's own: a still from the episode (wide) above the keys, or a cover
+        // (upright) as tall as the card. A cover is never cut to a wide strip and enlarged
+        void layoutNextCard(bool tall) {
+            namespace H = ui2::hud;
+            const float w = tall ? H::TALL_W : H::NEXT_W, h = tall ? H::TALL_H : H::NEXT_H;
+            const float x = tall ? H::TALL_TEXT_X : H::NEXT_TEXT_X, room = w - x - 24;
+            nextPanel->setSize(w, h);
+            nextPanel->setPosition(tall ? H::TALL_X : H::NEXT_X, nextPanel->getPosition().y);
+            ui2::show(nextArt, !tall);
+            ui2::show(nextCover, tall);
+            ui2::show(nextNumber, !tall && !nextArt->hasPicture());
+            nextEyebrow->setPosition(x, tall ? 24 : 18);
+            nextEyebrow->setMaxWidth(tall ? room - 80 : room);      // the seconds beside it
+            nextText->setPosition(x, tall ? 62 : 48);
+            nextText->setMaxWidth(room);
+            nextLine->setPosition(x, tall ? 106 : 86);
+            nextLine->setMaxWidth(room);
+            nextKeys->setSize(tall ? room : w - 24 - 100, layout::HINTS_H);
+            nextKeys->setPosition(tall ? x : 24, tall ? 176 : 134);
+            nextCount->setPosition(0, tall ? 23 : 138);
+            nextCount->setAlign(ui::Align::Right, w - 24);
+            const float line = tall ? H::TALL_ART_W : 0;            // the seconds' line: beside the cover
+            nextTrack->setPosition(line, h - 4);
+            nextTrack->setSize(w - line, 4);
+        }
+
+        // a video larger than 1080p plays with its own picture and frame rate: nothing to choose for it
+        bool locked(Row row) const {
+            return (row == Row::EnhanceMenu || row == Row::EnhancePicture || row == Row::EnhanceSmooth || row == Row::EnhanceCompare)
+                   && enhance::Control::get().largeOriginalNow();
+        }
+
+        // the options' row: its name; what is in use beside it, or under it where that is a line of its own
+        PanelRow makePanelRow(float w, float h) {
+            PanelRow r;
+            r.bg = new ui::RowFrame(w, h);
+            r.name = ui::label(r.bg, "", theme::BODY, ui2::ROW_TEXT_X, 0);
+            r.detail = ui::label(r.bg, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::Regular, theme::textSecondary());
+            r.under = ui::label(r.bg, "", theme::CAPTION, ui2::ROW_TEXT_X, 32, ui::Weight::Regular, theme::textMuted());
+            r.under->setMaxWidth(w - ui2::ROW_TEXT_X - ui2::hud::MENU_MARK);
+            r.check = new ui::Pictogram(ui::Pict::Check, 26, theme::accentText());
+            r.check->setPosition(w - 50, (h - 26) / 2);
+            r.bg->add(r.check);
+            r.chevron = new ui::Pictogram(ui::Pict::ChevronRight, 22, theme::textMuted());
+            r.chevron->setPosition(w - 46, (h - 22) / 2);
+            r.bg->add(r.chevron);
+            return r;
+        }
+
+        void bindPanelRow(PanelRow &r, const PanelItem &pi, const std::string &name, const std::string &detail, bool checked, bool focused) {
+            const float w = r.bg->getSize().x, h = r.bg->getSize().y;
+            const ui::OptionKind kind = optionKind(pi.row);
+            const bool menu = kind == ui::OptionKind::Menu, note = pi.row == Row::SubtitleNote, off = locked(pi.row);
+            const bool track = pi.row == Row::AudioTrack || pi.row == Row::SubtitleTrack;
+            // every value ends at one line; the mark after it (it opens something, it is chosen) has a column of its own
+            const float right = w - ui2::hud::MENU_MARK, room = right - ui2::ROW_TEXT_X;
+            r.name->setCharSize(note ? theme::CAPTION : theme::BODY);
+            r.name->setMaxLines(note ? 2 : 1);
+            const bool strong = (focused || checked) && !off;
+            r.name->setWeight(strong ? ui::Weight::SemiBold : ui::Weight::Regular);
+            r.name->setColor(note || off ? theme::textMuted() : strong ? theme::textStrong() : theme::textPrimary());
+            r.detail->setColor(off ? theme::textMuted() : focused ? theme::textPrimary() : theme::textSecondary());
+            r.name->setMaxWidth(room);
+            r.name->setText(name);
+            r.detail->setMaxWidth(room);
+            r.detail->setText(detail);
+            // a track's description that does not fit beside its language stands under it; other values are cut
+            const bool below = track && !detail.empty() && r.name->width() + 24 + r.detail->width() > room;
+            r.under->setText(below ? detail : "");
+            if (below || note) {
+                r.detail->setText("");
+            } else if (!detail.empty()) {
+                r.name->setMaxWidth(std::max(room * 0.45f, room - 24 - r.detail->width()));
+                r.detail->setMaxWidth(room - 24 - r.name->width());
+            }
+            r.detail->setPosition(std::round(right - r.detail->width()), r.detail->getPosition().y);
+            r.name->setPosition(ui2::ROW_TEXT_X, below ? 1 : note ? std::round((h - r.name->height()) / 2) : ui::Label::centerOffset(theme::BODY, h));
+            ui2::show(r.check, checked);
+            ui2::show(r.chevron, !checked && !off && (menu || kind == ui::OptionKind::Choice));
+            r.chevron->setColor(focused ? theme::textPrimary() : theme::textMuted());
+            r.bg->setState(focused);
+        }
+
+        // the bar's buttons: the focused one (the play button turns light), the one whose menu is open
         void refreshControls() {
+            namespace H = ui2::hud;
             const bool paused = app.playback().state() == PlaybackState::Paused;
-            controls[1].icon->setVisibility(paused ? Visibility::Visible : Visibility::Hidden);   // the action: Play
-            pauseIcon->setVisibility(paused ? Visibility::Hidden : Visibility::Visible);
-            for (int i = 0; i < HUD_CONTROLS; i++) {
+            ui2::show(controls[1].icon, paused);
+            ui2::show(pauseIcon, !paused);
+            const auto &list = app.playback().trackList();
+            const tracks::Track *a = tracks::selected(list, tracks::Kind::Audio), *s = tracks::selected(list, tracks::Kind::Subtitle);
+            const std::string names[3] = {a ? tracks::label(*a, ordinalOf(*a)) : tr("options.audio"),
+                                          s ? tracks::label(*s, ordinalOf(*s)) : tr("options.subtitles"), tr("options.video")};
+            float x = theme::SCREEN_W - H::CTL_X;
+            for (int i = HUD_CONTROLS - 1; i >= 0; i--) {
                 HudControl &c = controls[i];
-                const bool focused = hudFocus == i && !panelOpen;
-                const bool current = panelOpen && i >= 3 && controlMenu(i) == panelOrigin;
-                Color fill = theme::none();
-                Color ring = theme::none();
-                Color ink = theme::textPrimary();
-                if (i == 1) {
-                    fill = focused ? theme::light() : theme::glass();
-                    ink = focused ? theme::textOnLight() : theme::textPrimary();
-                } else if (focused) {
-                    fill = theme::accentMuted();
-                    ring = theme::accent();
-                    ink = theme::textStrong();
-                } else if (current) {
-                    fill = theme::accentMuted();
-                    ink = theme::accentText();
-                }
-                c.box->setFillColor(fill);
-                c.box->setOutlineColor(ring);
+                const bool on = hudFocus == i && !panelOpen, open = panelOpen && i >= 3 && controlMenu(i) == panelOrigin;
+                const Color ink = on ? theme::textOnLight() : theme::textPrimary();
+                c.box->setFillColor(on ? theme::plate() : open ? theme::focus() : theme::none());
                 c.icon->setColor(ink);
                 if (i == 1) {
                     pauseIcon->setColor(ink);
                 }
-                if (c.label != nullptr) {
-                    c.label->setColor(focused || current ? theme::textStrong() : theme::textPrimary());
-                    c.label->setWeight(focused || current ? ui::Weight::SemiBold : ui::Weight::Regular);
+                if (i >= 3) {
+                    c.label->setText(names[i - 3]);
+                    c.label->setColor(ink);
+                    const float w = H::CTL_PAD + 28 + 12 + std::ceil(c.label->width()) + H::CTL_PAD;
+                    x -= w;
+                    c.box->setSize(w, H::CTL_H);
+                    c.box->setPosition(x, H::CTL_Y);
+                    x -= H::CTL_GAP;
                 }
             }
+        }
+
+        // the title's lines and the time line
+        void refreshHud(double position, double duration, const std::string &state) {
+            namespace H = ui2::hud;
+            const VodItem &it = item();
+            const std::string dot = "  \xC2\xB7  ";
+            title->setText(isEpisode() ? episodeTitle(it) : it.title);
+            std::string text = isEpisode() ? it.seriesName + dot + tr("episode.code_short", {std::to_string(it.season), std::to_string(it.episode)})
+                                           : it.year > 0 ? std::to_string(it.year) : "";
+            chips->setText(text + (text.empty() || state.empty() ? "" : dot) + state);
+            durationLabel->setText(duration > 0 ? "/ " + fmt::clock(duration) : "");
+            timeLabel->setText(fmt::clock(position, duration >= 3600 && position >= 3600));
+            timeLabel->setPosition(std::round(layout::SAFE_RIGHT - durationLabel->width() - (duration > 0 ? 10 : 0) - timeLabel->width()), H::TIME_Y);
+            const float x = std::round(barTrack->getSize().x * (float) progress::fraction(position, duration));
+            barFill->setSize(std::max(1.0f, x), H::BAR_H);
+            for (RectangleShape *b: barBuffered) {
+                b->setSize(b->getSize().x, H::BAR_H);
+            }
+            const bool here = hudFocus < 0 && !panelOpen;        // Left / Right move along the line
+            barMark->setScale(here ? H::MARK_W / ui2::SLASH_W : 1, here ? H::MARK_H / ui2::SLASH_H : 1);
+            barMark->setFillColor(here ? theme::textStrong() : theme::accent());
+            barMark->setPosition(layout::SAFE_X + x - 4, here ? H::MARK_Y : H::MARK_Y + 3);
+            ui2::show(seekTag, pendingSeek);
+            if (pendingSeek) {
+                seekText->setText(timeLabel->getText());
+                seekTag->setPosition(std::min(std::max(layout::SAFE_X, layout::SAFE_X + x - H::SEEK_W / 2), layout::SAFE_RIGHT - H::SEEK_W), H::SEEK_Y);
+            }
+        }
+
+        // what stands over (or instead of) the picture: opening, waiting, a failure
+        void refreshState(stability::Status rs) {
+            namespace H = ui2::hud;
+            const VodItem &it = item();
+            const bool opens = !finished && !choosing && rs == stability::Status::Opening;
+            const bool waits = !finished && !choosing && (rs == stability::Status::Buffering || rs == stability::Status::Reconnecting);
+            const bool fails = !finished && !choosing && (rs == stability::Status::Refused || rs == stability::Status::Failed);
+            if (opens) {
+                const std::string key = it.localMedia ? "" : isEpisode() ? ui2::ArtBook::series(it.seriesId) : ui2::ArtBook::movie(it.id);
+                openingPage->set(app, key, isEpisode() ? it.seriesName : it.title,
+                                 isEpisode() ? tr("episode.code_short", {std::to_string(it.season), std::to_string(it.episode)}) + "  \xC2\xB7  " + episodeTitle(it)
+                                             : it.year > 0 ? std::to_string(it.year) : "");
+                openingPage->setStatus(centreText->getText(), addonStarted && streamChosen < streamOptions.size() ? sourceLine(streamChosen) : "");
+            } else {
+                openingPage->leave();
+            }
+            waitingSince = !waits ? -1 : waitingSince < 0 ? app.now() : waitingSince;
+            glass->setShown(waits);
+            if (waits) {
+                ui2::fillGlass(glass, app.playback(), app.now() - waitingSince, flow.quiet(app.now()),
+                               rs == stability::Status::Buffering ? "" : centreTitle->getText() + "  \xC2\xB7  " + centreText->getText());
+            }
+            ui2::show(centre, fails);
+            if (fails) {
+                centre->setFillColor(theme::surface());
+                float y = 40 + centreTitle->height() + 14;
+                centreText->setPosition(H::ERROR_PAD, y);
+                y += centreText->getText().empty() ? 0 : centreText->height() + 28;
+                centreHints->setPosition(H::ERROR_PAD, y);
+                centre->setSize(H::ERROR_W, y + layout::HINTS_H + 34);
+            }
+            showBands();
+        }
+
+        // the bands are not drawn under the opening page
+        void showBands() {
+            const bool on = overlayVisible && !panelOpen && !openingPage->isShown();   // the options stand alone
+            for (ui2::Appear *b: bands) {
+                b->setShown(on);
+            }
+            liftSubtitles();
+        }
+
+        // the subtitles stand above the controls while those are shown (mpv sub-pos; the viewer's own position otherwise)
+        void liftSubtitles() {
+            if (openingPage == nullptr) {
+                return;
+            }
+            const int own = substyle::positionPercent(substyle::clamp(app.settings().get().subtitleStyle)[substyle::Position]);
+            const int lift = overlayVisible && !panelOpen ? std::max(0, own - ui2::hud::SUBTITLE_LOWEST) : 0;
+            if (lift != subtitleLift) {
+                subtitleLift = lift;
+                app.playback().applyOptions({{"sub-pos", std::to_string(own - lift)}});   // i18n-exempt: mpv option
+            }
+        }
+
+        ui2::Opening *openingPage = nullptr;     // null: before the page is built
+        patience::Flow flow;                      // when data last came
+        double flowOpen = patience::NEVER;
+        std::string playedKey;                    // the add-on stream that showed a picture
+        ui2::Appear *bands[2] = {};               // top, bottom
+        ui::HintBar *openKeys = nullptr;
+        ui2::Glass *glass = nullptr;
+        ui2::Appear *panelIn = nullptr;           // the options panel, and its keys
+        ui::HintBar *panelKeys = nullptr;
+        double waitingSince = -1;
+        ConvexShape *barMark = nullptr;
+        RectangleShape *seekTag = nullptr;
+        ui::Label *seekText = nullptr, *nextNumber = nullptr, *nextLine = nullptr, *nextEyebrow = nullptr;
+        ui::HintBar *nextKeys = nullptr;
+        int subtitleLift = 0;
+
+        void buildInfo() {
+            info = infoPanel.build(this, layout::SAFE_X, ui2::hud::INFO_Y);
+            ui2::show(info, app.settings().get().showTechnicalInfo);
         }
 
         // the menu a track button opens
@@ -2776,29 +3004,7 @@ namespace {
                 hudFocus = -1;   // the HUD comes back on the timeline (Left / Right seek)
             }
             overlayVisible = show;
-            top->setVisibility(show ? Visibility::Visible : Visibility::Hidden);
-            bottom->setVisibility(show ? Visibility::Visible : Visibility::Hidden);
-        }
-
-        std::string trackSummary() {
-            Playback &pb = app.playback();
-            const auto &list = pb.trackList();
-            std::string s;
-            int audioCount = 0;
-            int subCount = 0;
-            for (const auto &t: list) {
-                (t.kind == tracks::Kind::Audio ? audioCount : subCount)++;
-            }
-            const tracks::Track *a = tracks::selected(list, tracks::Kind::Audio);
-            const tracks::Track *sub = tracks::selected(list, tracks::Kind::Subtitle);
-            if (a) {
-                s += tr("player.chip_audio", {tracks::label(*a, ordinalOf(*a))});
-            }
-            if (subCount > 0) {
-                s += std::string(s.empty() ? "" : "   \xC2\xB7   ")
-                     + tr("player.chip_subtitles", {sub ? tracks::label(*sub, ordinalOf(*sub)) : tr("common.off")});
-            }
-            return s;
+            showBands();
         }
 
         void refresh(double now) {
@@ -2806,8 +3012,6 @@ namespace {
             const VodItem &it = item();
             const StreamInfo &si = pb.info();
             std::string copy = tr(it.localMedia ? "player.local_file" : "player.offline_copy");
-            std::string source = it.localPath.empty() ? "" : "   \xC2\xB7   " + copy;
-            (void) source;
             clock->setText(clockx::localTime());
             // the title, then one line: "S1 E2 · Episode", the resolution, the state ("1080p · Paused")
             std::vector<std::string> line;
@@ -2821,10 +3025,7 @@ namespace {
 
             double duration = tracker.duration() > 0 ? tracker.duration() : pb.duration();
             double position = pendingSeek ? seekTarget : (pb.started() ? pb.position() : tracker.position());
-            float frac = (float) progress::fraction(position, duration);
-            float w = barTrack->getSize().x;
-            barFill->setSize(std::max(layout::player::BAR_H, std::round(w * frac)), layout::player::BAR_H);
-            barThumb->setPosition(std::round(w * frac), layout::player::BAR_H / 2);
+            const float w = barTrack->getSize().x;
             // §8.3: buffered ranges (not for the console's own files: all of a local file is there)
             {
                 std::vector<bufferstate::Range> held;
@@ -2839,7 +3040,7 @@ namespace {
                     const float x0 = std::round(w * (float) held[i].start);
                     const float x1 = std::round(w * (float) held[i].end);
                     barBuffered[i]->setPosition(x0, 0);
-                    barBuffered[i]->setSize(std::max(layout::player::BAR_H, x1 - x0), layout::player::BAR_H);
+                    barBuffered[i]->setSize(std::max(ui2::hud::BAR_H + 1, x1 - x0), ui2::hud::BAR_H);
                     barBuffered[i]->setVisibility(Visibility::Visible);
                 }
             }
@@ -2865,6 +3066,11 @@ namespace {
                 lineText += (lineText.empty() ? "" : "  \xC2\xB7  ") + l;
             }
             chips->setText(lineText);
+            std::string state;
+            for (size_t i = isEpisode() ? 1 : 0; i < line.size(); i++) {
+                state += (state.empty() ? "" : "  \xC2\xB7  ") + line[i];
+            }
+            refreshHud(position, duration, state);
             refreshControls();
             // the everyday controls only (L2 / R2 still seek a minute)
             // (Triangle still shows the technical info; it is also in Options > Technical info)
@@ -2898,22 +3104,13 @@ namespace {
                                      : ui::Hint{A::Back, tr("common.back")});
             }
             hints->setHints(h);
+            if (panelOpen) {
+                panelKeys->setHints({{A::Confirm, tr("common.select")}, {A::Back, tr(panelLevel != panelOrigin ? "common.back" : "common.close")}});
+            }
 
             stability::Status rs = recovery.status();
-            pausePill->setVisibility(Visibility::Hidden);   // the state is in the HUD's line ("1080p · Paused")
-            bool centreShown = !finished && !choosing
-                               && (rs == stability::Status::Opening || rs == stability::Status::Reconnecting
-                                   || rs == stability::Status::Refused || rs == stability::Status::Failed);
-            centre->setVisibility(centreShown ? Visibility::Visible : Visibility::Hidden);
-            // opening: plain text on black; a panel only where there can be a picture behind the message
-            centre->setFillColor(rs == stability::Status::Opening ? theme::none() : theme::overlayPanel());
-            bool spinning = centreShown && (rs == stability::Status::Opening || rs == stability::Status::Reconnecting);
-            spinner->setVisibility(spinning ? Visibility::Visible : Visibility::Hidden);
-            centreHints->setVisibility(spinning ? Visibility::Hidden : Visibility::Visible);
+            // the state of the playback, in words (refreshState shows them where they belong)
             centreTitle->setColor(rs == stability::Status::Failed ? theme::danger() : theme::textPrimary());
-            if (spinning) {
-                spinner->tick(now);
-            }
             int secondsLeft = (int) std::ceil(recovery.secondsLeft(now));
             std::string attempt = tr("player.attempt_of", {std::to_string(recovery.attempts()),
                                                            std::to_string(recovery.maxAttempts())});
@@ -2929,61 +3126,21 @@ namespace {
             } else if (rs == stability::Status::Refused) {
                 centreTitle->setText(tr("player.http_403"));
                 centreText->setText(tr("player.retrying_in", {std::to_string(secondsLeft), attempt}));
-                setCentredHints(centreHints, {{A::Confirm, tr("player.retry_now")}, {A::Back, tr("common.cancel")}});
+                centreHints->setHints({{A::Confirm, tr("player.retry_now")}, {A::Back, tr("common.cancel")}});
             } else if (rs == stability::Status::Failed) {
                 bool stopped = pb.state() == PlaybackState::Error;
                 centreTitle->setText(stopped && !pb.errorMessage().empty() ? pb.errorMessage() : tr("player.title_unavailable"));
                 centreText->setText(recovery.attempts() > 0 ? tr("player.gave_up", {std::to_string(recovery.attempts())}) : "");
-                setCentredHints(centreHints, {{A::Confirm, tr("player.retry")}, {A::Back, tr("common.back")}});
+                centreHints->setHints({{A::Confirm, tr("player.retry")}, {A::Back, tr("common.back")}});
             }
-            bool pillShown = !finished && rs == stability::Status::Buffering;
-            pill->setVisibility(pillShown ? Visibility::Visible : Visibility::Hidden);
-            if (pillShown) {
-                pillSpinner->tick(now);
-            }
+            refreshState(rs);
 
+            if (rs == stability::Status::Failed && info->isVisible()) {
+                info->setVisibility(Visibility::Hidden);   // it stood over the failure's text
+            }
             if (info->isVisible()) {
-                {
-                    auto rows = screens::playbackSummary(si, app.playback().audioPlan());
-                    screens::addBufferingRows(rows, app.playback());   // §8.4
-                    infoPanel.set(rows);
-                }
-#ifdef PS4IPTV_ENGINEERING
-                std::string reason = recovery.reasonText();
-                std::vector<std::pair<const char *, std::string>> lines = {
-                        {"info.container", si.format},
-                        {"info.source", tr(it.localMedia ? "info.source_local" : it.localPath.empty() ? "info.source_stream" : "info.source_file")},
-                        {"info.resolution", si.width > 0 ? std::to_string(si.width) + " x " + std::to_string(si.height) : "-"},
-                        {"info.frame_rate", si.fps > 0 ? diag::format("%.2f fps", si.fps) : "-"},
-                        {"info.video_codec", si.videoCodec.empty() ? "-" : si.videoCodec + (si.pixelFormat.empty() ? "" : "  \xC2\xB7  " + si.pixelFormat)},
-                        {"info.colour", screens::colourInfo(si)},   // NG20
-                        {"info.decoder", screens::decoderInfo(si)},
-                        {"info.enhance", screens::processingInfo()},
-                        {"info.smooth", screens::smoothingInfo(si)},
-                        {"info.smooth_load", screens::smoothingLoad()},
-                        {"info.bitrate", screens::bitrateText(si.videoBitrate)},
-                        {"info.audio_codec", si.audioCodec.empty() ? "-" : si.audioCodec},
-                        {"info.audio", si.sampleRate > 0 ? diag::format("%d Hz, ", si.sampleRate) + tracks::channelsName(si.channels) : "-"},
-                        {"info.output", screens::audioOutputInfo(si, app.playback().audioPlan())},
-                        {"info.buffer", diag::format("%.1f s", si.cacheSeconds)},
-                        {"info.network", si.cacheSpeed > 0 ? tr("torrent.speed", {std::to_string(si.cacheSpeed / 1000) + " " + tr("format.unit_kb")}) : "-"},
-                        {"info.dropped", screens::droppedText(si)},
-                        {"info.tracks", tr("info.tracks_value", {std::to_string(countTracks(tracks::Kind::Audio)),
-                                                                 std::to_string(countTracks(tracks::Kind::Subtitle))})},
-                        {"info.display", geometryText()},
-                        {"info.stability", tr(stabilityKey(preset))},
-                        {"info.state", tr(statusKey(rs))},
-                        {"info.recovery", std::to_string(recovery.attempts()) + " / " + std::to_string(recovery.maxAttempts())
-                                          + (reason.empty() ? "" : ", " + tr("info.last", {reason}))}};
-                std::string text;
-                for (const auto &l: lines) {
-                    if (!screens::infoLineInEdition(l.first)) {
-                        continue;   // NG25: Lite has no processing lines (it runs none)
-                    }
-                    text += (text.empty() ? "" : "\n") + tr(l.first) + ":  " + l.second;
-                }
-                infoPanel.setDetail(text);   // engineering builds: every counter, beside the viewer's panel
-#endif
+                infoPanel.set(screens::playbackBrief(app.playback()));
+                return;                      // every counter is in the log and in Validation's report
             }
         }
 
@@ -3059,54 +3216,21 @@ namespace {
             int trackId = 0;
         };
 
-        void buildPanel() {
-            namespace P = layout::player;
-            // design-references/playback-subtitles.webp: a glass popover over the right end of the HUD
-            panel = ui::box(this, FloatRect(P::POP_X, 0, P::POP_W, P::POP_TITLE_H), theme::glass(), theme::RADIUS);
-            panel->setOutlineThickness(1);
-            panel->setOutlineColor(theme::controlEdge());
-            const float inner = P::POP_W - 2 * P::POP_PAD;
-            panelTitle = ui::label(panel, "", theme::HEADING, P::POP_PAD + 10, 20, ui::Weight::SemiBold, theme::textStrong());
-            panelTitle->setMaxWidth(inner - 20);
-            ui::box(panel, FloatRect(P::POP_PAD + 10, P::POP_TITLE_H - 10, inner - 20, 1), theme::divider(), 0);
-            panelList = new ui::ListView(FloatRect(P::POP_PAD, P::POP_TITLE_H - 4, inner + ui::ScrollBar::WIDTH
-                                                                                 + ui::ScrollBar::GAP,
-                                                   P::POP_ROWS * P::POP_ROW_H), P::POP_ROW_H, 0, this);
-            panel->add(panelList);
-            panel->setVisibility(Visibility::Hidden);
-        }
-
-        // the popover is as tall as its rows (up to POP_ROWS, then the list scrolls); its bottom stays above the times
+        // the panel is as tall as its rows (up to MENU_ROWS, then the list scrolls); its bottom stays above the times
         void layoutPopover() {
-            namespace P = layout::player;
-            const int rows = std::max(1, std::min((int) panelItems.size(), P::POP_ROWS));
-            const float h = P::POP_TITLE_H - 4 + (float) rows * P::POP_ROW_H + P::POP_PAD;
-            panel->setSize(P::POP_W, h);
-            panel->setPosition(P::POP_X, P::POP_BOTTOM - h);
+            namespace H = ui2::hud;
+            const int n = std::max(1, std::min((int) panelItems.size(), H::MENU_ROWS));
+            const float keysAt = 16 + H::MENU_TITLE_H + (float) n * (H::MENU_ROW + H::MENU_GAP) + 8, tall = keysAt + H::MENU_KEYS_H + 12;
+            panelKeys->setPosition(H::MENU_PAD + ui2::ROW_TEXT_X, keysAt + std::round((H::MENU_KEYS_H - layout::HINTS_H) / 2));
+            panel->setSize(H::MENU_W, tall);
+            panel->setPosition(H::MENU_X, H::MENU_BOTTOM - tall);
         }
 
         int count() override { return (int) panelItems.size(); }
 
         C2DObject *createRow(float w, float h) override {
-            PanelRow r;
-            r.bg = new ui::RowFrame(w, h, -1);
-            // a hairline above the first row after the tracks ("Subtitle style >")
-            r.sep = ui::box(r.bg, FloatRect(10, 0, w - 20, 1), theme::divider(), 0);
-            r.name = ui::label(r.bg, "", theme::BODY - 2, 12, ui::Label::centerOffset(theme::BODY - 2, h));
-            r.name->setMaxWidth(w * 0.62f);
-            r.detail = ui::label(r.bg, "", theme::CAPTION, 0, ui::Label::centerOffset(theme::CAPTION, h),
-                                 ui::Weight::Regular, theme::textSecondary());
-            r.detail->setAlign(ui::Align::Right, w - 48);
-            r.detail->setMaxWidth(w * 0.38f - 60);
-            // the chosen track: a check at the row's end; rows that open a menu: a chevron there
-            r.check = new ui::Pictogram(ui::Pict::Check, 22, theme::accentText());
-            r.check->setPosition(w - 36, (h - 22) / 2);
-            r.bg->add(r.check);
-            r.chevron = new ui::Pictogram(ui::Pict::ChevronRight, 20, theme::textMuted());
-            r.chevron->setPosition(w - 34, (h - 20) / 2);
-            r.bg->add(r.chevron);
-            panelRows.push_back(r);
-            return r.bg;
+            panelRows.push_back(makePanelRow(w, h));
+            return panelRows.back().bg;
         }
 
         void bindRow(C2DObject *obj, int i, bool, bool focused) override {
@@ -3133,6 +3257,7 @@ namespace {
                 case Row::VideoMenu:
                     name = tr("options.video");
                     detail = geometryText();
+                    detail = detail.substr(0, detail.find("  \xC2\xB7  "));     // the shape; the rest is one step away
                     break;
                 case Row::SubtitleStyleMenu:
                     name = tr("options.subtitle_style");
@@ -3301,33 +3426,13 @@ namespace {
             if (!value.empty()) {
                 detail = value;
             }
-            const bool trackRow = pi.row == Row::AudioTrack || pi.row == Row::SubtitleTrack;
-            const bool afterTracks = i > 0 && !trackRow && (panelItems[(size_t) i - 1].row == Row::AudioTrack
-                                                           || panelItems[(size_t) i - 1].row == Row::SubtitleTrack);
+            if (locked(pi.row)) {
+                detail = tr("ui2.enhance.off_4k");
+            }
             for (auto &r: panelRows) {
-                if (r.bg != obj) {
-                    continue;
+                if (r.bg == obj) {
+                    bindPanelRow(r, pi, name, detail, checked, focused);
                 }
-                bool opensMenu = optionKind(pi.row) == ui::OptionKind::Menu;   // as the buttons decide
-                r.check->setVisibility(checked ? Visibility::Visible : Visibility::Hidden);
-                r.chevron->setVisibility(opensMenu ? Visibility::Visible : Visibility::Hidden);
-                r.chevron->setColor(focused ? theme::textPrimary() : theme::textMuted());
-                r.sep->setVisibility(afterTracks ? Visibility::Visible : Visibility::Hidden);
-                // NG16-FIX1: the name is never shortened when it fits beside nothing; the detail takes what is left
-                const float w = r.bg->getSize().x;
-                const float end = w - 48;                 // the detail's right edge (the check / chevron after it)
-                r.name->setWeight(focused || checked ? ui::Weight::SemiBold : ui::Weight::Regular);
-                r.name->setMaxWidth(0);
-                r.name->setText(name);
-                const std::string shown = trackRow && !focused ? "" : detail;
-                r.name->setMaxWidth(shown.empty() ? end - 12 : std::max(w * 0.5f, std::min(r.name->width(), end - 12 - 140)));
-                // a track's details (codec, channels) only on the focused row: the list reads as names
-                r.detail->setMaxWidth(std::max(80.0f, end - 12 - r.name->width() - 16));
-                r.detail->setText(shown);
-                r.name->setColor(focused || checked ? theme::textStrong() : opensMenu && afterTracks ? theme::textSecondary()
-                                                                                                    : theme::textPrimary());
-                r.detail->setColor(theme::textSecondary());
-                r.bg->setState(focused);
             }
         }
 
@@ -3339,13 +3444,12 @@ namespace {
             showMenu(level);
             panel->setVisibility(Visibility::Visible);
             setOverlay(true);   // the popover stands on the HUD
-            pausePill->setVisibility(Visibility::Hidden);
             refresh(app.now());
         }
 
         void closePanel() {
             panelOpen = false;
-            panel->setVisibility(Visibility::Hidden);
+            panelIn->setShown(false);
             setOverlay(true);
             hudFocus = panelReturnFocus;   // back on the button that opened it
             refresh(app.now());
@@ -3383,6 +3487,9 @@ namespace {
         }
 
         void showMenu(int level, int selectRow = 0) {
+            if (panelOpen && panelIn->isShown() && level != panelLevel) {
+                panelIn->again();       // another menu stands in it
+            }
             panelLevel = level;
             panelItems.clear();
             if (level == MENU_MAIN) {
@@ -3492,6 +3599,9 @@ namespace {
                     // the D-pad only navigates (ui/option_input.h): Left = the previous menu, Right = open a menu row;
                     // values change with Cross only (3+ values: the shared picker; On / Off, 2 values: in place)
                     const PanelItem &pi = panelItems[(size_t) panelList->selected()];
+                    if (locked(pi.row) && e.button != PadButton::Left) {
+                        return;
+                    }
                     switch (ui::optionCommand(e, optionKind(pi.row), choiceCount(pi.row))) {
                         case ui::OptionCommand::Back:
                             if (panelLevel != panelOrigin) {
@@ -3963,6 +4073,8 @@ namespace {
             Settings &s = app.settings().get();
             s.subtitleStyle = substyle::clamp(s.subtitleStyle);
             app.playback().applyOptions(substyle::mpvOptions(s.subtitleStyle));
+            subtitleLift = 0;
+            liftSubtitles();
             std::string err;
             if (!app.settings().save(&err)) {
                 LOG_E("settings", "save failed: %s", err.c_str());
@@ -3992,11 +4104,11 @@ namespace {
 
         struct PanelRow {
             ui::RowFrame *bg;
-            RectangleShape *sep;
             ui::Pictogram *check;
             ui::Label *name;
             ui::Label *detail;
             ui::Pictogram *chevron;
+            ui::Label *under = nullptr;      // a second line under the name
         };
 
         struct HudControl {
@@ -4030,8 +4142,14 @@ namespace {
         std::string playSessionId;   // media servers: this playback's id in the progress reports ("" = none open)
         autonext::Countdown countdown;
         double nextShownAt = 0;                 // the card's slide-in start
-        RectangleShape *nextActions = nullptr;
+        ui2::Tile *nextArt = nullptr, *nextCover = nullptr;   // the card's picture (wide; upright), from nextPictures (best first)
+        bool nextUpright = false;               // the picture being asked for is a cover
+        std::vector<std::string> nextPictures;
+        size_t nextPicture = 0;
+        bool nextPictureWanted = false;
         int nextIdx = -1;                  // queue index of the next episode (-1: none / not an episode)
+        static constexpr double CATALOG_RESERVE = 20, CATALOG_LATEST = 60, CATALOG_NEAR_END = 240;   // s
+        double catalogSince = -1;          // the episode plays since
         bool catalogWanted = false;        // waiting for the series' catalog to complete the queue
         unsigned vodGen = 0;
         std::string catalogRequested;      // asked once per series while the player is open
@@ -4087,6 +4205,7 @@ namespace {
         // 1.1.0: how long the stream remembered for the title is waited for after the first stream arrived, while its
         // add-on has not answered (then the source sheet opens; the add-ons' own time limit is 15 s)
         static constexpr double WANTED_WAIT = 6.0;
+        static constexpr double CHOSEN_WAIT = 13.0;            // below every preset's time limit for an open (15 s)
         bool addonStarted = false;                             // a stream of this open was started
         bool pendingStart = false;                             // waiting for the grace period
         bool streamsDone = false;                              // every add-on answered
@@ -4149,19 +4268,14 @@ namespace {
         RectangleShape *barTrack;
         std::vector<RectangleShape *> barBuffered;   // §8.3: the buffered ranges (children of barTrack)
         RectangleShape *barFill;
-        CircleShape *barThumb;
-        RectangleShape *pausePill;
-        RectangleShape *pill;
         RectangleShape *centre;
         RectangleShape *endPanel;
         RectangleShape *info;
         RectangleShape *panel;
         ui::Label *title;
-        ui::Label *subtitle;
         ui::Label *clock;
         ui::Label *timeLabel;
         ui::Label *chips;
-        ui::Label *pillText;
         // NG27: the torrent playing or preparing (closed on another source / item and on leaving)
         std::shared_ptr<torrent::Stream> torrentStream;
         bool torrentWaiting = false;      // prepared by the engine, mpv not opened yet
@@ -4185,8 +4299,6 @@ namespace {
         ui::HintBar *endHints;
         screens::InfoPanel infoPanel;
         ui::Label *panelTitle;
-        ui::Spinner *spinner;
-        ui::Spinner *pillSpinner;
         ui::HintBar *hints;
         ui::ListView *panelList;
         std::vector<PanelItem> panelItems;

@@ -230,6 +230,19 @@ int main() {
           && gatedOutcome.text.find("GPU search ms p50 9.5 p95 14.0 (queue p50 7.4 p95 11.0)") != std::string::npos);
     gated.graceMisses = gated.missed = 5;   // 5 of 720 made: over 0.5 %, grace or not
     CHECK(fails(gated, "the smoothing missed pictures"));
+    // UI3B: pictures the engine decided not to make are not missed ones, are always in the line, and have their own limit
+    Played flashes = smooth;
+    flashes.missed = 0;
+    flashes.deadlinePairs = 0;
+    CHECK(judge(flashes).text.find("too little in common") == std::string::npos);
+    flashes.different = 10;   // of 720 made
+    CHECK(judge(flashes).state == consoletest::State::Passed
+          && judge(flashes).text.find("10 not made (too little in common between two pictures)") != std::string::npos);
+    flashes.different = 15;   // over 2 %
+    CHECK(fails(flashes, "the smoothing gave up on too many pictures"));
+    flashes.different = 10;
+    flashes.missed = 5;       // and a missed one is still a missed one
+    CHECK(fails(flashes, "the smoothing missed pictures"));
     // NATIVE5-FIX4: 4K smoothing back to Original fails a step that asked for it, with why
     Played large = smooth;
     large.selectionPairs = large.deadlinePairs = 0;

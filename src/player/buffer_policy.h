@@ -31,6 +31,9 @@
 //     slower than the video (ratio < 1) empties the buffer at (1 - ratio) s a second: holding TARGET_RUN * (1 - ratio)
 //     s gives about TARGET_RUN s of playback before the next wait (bounded by MAX_WAIT). Repeated waits with a fast
 //     enough source (bursts, interruptions) double it. Back to the preset after CALM s without a wait.
+//   - The opening (UI8A): the preset holds 3 s (Balanced) or 8 s (Maximum stability) before the first picture moves.
+//     Where the source is clearly faster than the film, that much is not needed: the buffer grows while it plays
+//     (openingWait). The preset's value is back as soon as it plays, for any wait after that. Films over HTTP only.
 // Causes of a wait (and of a picture problem with a full buffer): see Cause. Only rates and seconds are kept: no
 // address, name or account (privacy-safe diagnostics). Host-testable: nothing here calls mpv.
 
@@ -72,6 +75,9 @@ namespace bufferpolicy {
 
     double presetWait(Kind k, StabilityPreset preset);
 
+    // UI8A: the seconds to hold before the first picture moves, when the source gives `ratio` times the film's rate
+    double openingWait(StabilityPreset preset, double ratio);
+
     // NEXT1-FIX1 §5: the preset's read-ahead memory (demuxer-max-bytes) in bytes
     long long presetMaxBytes(Kind k, StabilityPreset preset);
 
@@ -99,6 +105,8 @@ namespace bufferpolicy {
         double videoBitrate = 0;     // bits / s (mpv video-bitrate), 0: not known
         long long dropped = 0;       // mpv frame-drop-count (cumulative)
         long long decoderDrops = 0;  // mpv decoder-frame-drop-count (cumulative)
+        double sourceBits = 0;       // UI8A: bits / s from the source now, where the app reads it itself (0: not known)
+        double averageBits = 0;      // UI8A: the file's size over its length (0: not known)
     };
 
     struct Decision {
@@ -115,6 +123,9 @@ namespace bufferpolicy {
         void seeked(double now);
 
         Decision update(const Sample &s);
+
+        // UI8A: the first pictures have not moved yet (update() is wanted more often)
+        bool opening() const { return opens && k == Kind::Vod; }
 
         Kind kind() const { return k; }
 
@@ -150,6 +161,7 @@ namespace bufferpolicy {
         double input = 0, media = 0;
         double readaheadNow = 0, waitNow = 0;
         long long bytesNow = 0;
+        bool opens = true;
         bool paused = false;
         double pausedSince = 0, lastWaitAt = -1e9, noDataSince = -1;
         double endSeen = -1, endMovedAt = 0;   // the cache's end (cache-end) and when it last moved

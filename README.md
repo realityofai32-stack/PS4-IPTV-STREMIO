@@ -210,9 +210,9 @@ Premium 1.2.0 installs over any earlier Premium. Both editions share `/data/PS4I
 ## License
 
 Lite and Premium are free software under the GNU GPL version 3 ([LICENSE](LICENSE); third-party credits in
-[NOTICE](NOTICE)). The code in this repository is that of
-[1.1.1](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/tree/v1.1.1); the source code of 1.2.0
-follows separately. See
+[NOTICE](NOTICE)). [Project code of 1.2.0](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/tree/v1.2.0-source).
+The complete source archive with the third-party sources, `V7-Player-1.2.0-source.tar.xz`, is on the
+[release page](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/releases/tag/v1.2.0). See
 [building](docs/ng25/BUILDING.md), [library security fixes](docs/release-1.0.0/DEPENDENCY-SECURITY.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md).
 

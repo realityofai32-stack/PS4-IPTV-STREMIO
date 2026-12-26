@@ -1,0 +1,5 @@
+# The reels of the Validation's film steps: name, step (59.94 pictures/s to one source picture), rate, scenes in order.
+# film24: as a film camera sees it (a half open shutter), 19.98 pictures/s played as 23.976: a little more movement from
+# picture to picture than in a film. action30: sharp, every second picture (29.97).
+film24    3  24000/1001  mstreet mtalk dinner mwheel tango mphone bar mdrive ballet mbeach twirl coasterface ridge palms basket2 street mcredits
+action30  2  30000/1001  pierrun basket palms coasterface basket2 street twirl mstreet tango ridge

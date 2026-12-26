@@ -415,7 +415,7 @@ TEST(hints_top_level_pages_leave_l1_r1_to_the_navigation) {
         ss << f.rdbuf();
         return ss.str();
     };
-    const char *pages[] = {"screens/home_screen.cpp", "screens/discover_screen.cpp", "screens/live_screen.cpp",
+    const char *pages[] = {"ui2/home_page.cpp", "ui2/discover_page.cpp", "screens/live_screen.cpp",
                            "screens/browse_screen.cpp", "screens/local_media_screen.cpp", "screens/search_screen.cpp",
                            "screens/favorites_screen.cpp", "screens/downloads_screen.cpp", "screens/settings_screens.cpp"};
     for (const char *p: pages) {
@@ -439,7 +439,8 @@ TEST(hints_top_level_pages_leave_l1_r1_to_the_navigation) {
                          "screens/settings_screens.cpp", "screens/live_screen.cpp", "screens/browse_screen.cpp"}) {
         const std::string text = read(p);
         CHECK(text.find("PadButton::L2") != std::string::npos && text.find("PadButton::R2") != std::string::npos);
-        CHECK(text.find("{A::Page, tr(") != std::string::npos);
+        // shown at both ends of the line of tabs (ui2::Tabs draws them), else among the hints
+        CHECK(text.find("new ui2::Tabs(") != std::string::npos || text.find("{A::Page, ") != std::string::npos);
     }
     // the app takes L1 / R1 on every navigation destination (navSection), not only on the tabs' pages
     const std::string app = read("app/app.cpp");

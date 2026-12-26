@@ -1,0 +1,28 @@
+# the movements, frame by frame: section to section, a page over another, back, a menu, a dialog, the focus
+wait 5
+slow 12
+down r1
+wait 0.05
+up r1
+burst section 7
+wait 3
+slow 1
+wait 0.6
+slow 12
+press right
+burst grid 4
+slow 1
+wait 0.4
+slow 12
+down options
+wait 0.05
+up options
+burst menu 6
+slow 1
+wait 0.5
+slow 12
+press down
+burst list 4
+slow 1
+wait 0.3
+quit

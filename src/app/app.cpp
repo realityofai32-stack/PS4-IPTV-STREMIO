@@ -4,6 +4,16 @@
 #include <thread>
 
 #include "app.h"
+#include "favorite_titles.h"
+#include "../ui2/living.h"
+#include "../ui2/measure.h"
+#include "../ui2/motion.h"
+#include "../ui2/parts.h"
+#include "../ui2/side_menu.h"
+#include "../ui2/flight.h"
+#include "../ui2/smooth.h"
+#include "../ui2/pictures_ahead.h"
+#include "../ui2/ui2.h"
 #if V7_NATIVE
 #include "../native/screen.h"
 #endif
@@ -92,6 +102,24 @@ void Screen::redraw() {
     app.requestRedraw();
 }
 
+void Screen::arrive(float dx, float dy, double seconds, bool still) {
+    entrance.begin(dx, dy, seconds);
+    stillFrame = still;
+    app.requestRedraw();
+}
+
+void Screen::onDraw(Transform &transform, bool draw) {
+    if (!draw || !entrance.running()) {
+        RectangleShape::onDraw(transform, draw);
+        return;
+    }
+    entrance.step(app.now());
+    ui2::Layer l = entrance.layer();
+    l.still = stillFrame;
+    const ui2::LayerScope scope(l);
+    RectangleShape::onDraw(transform, draw);
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
 static std::string enhanceMarker() {
@@ -164,7 +192,6 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
         return;
     }
     romfsPath = getIo()->getRomFsPath();
-    setClearColor(theme::background());
     getInput()->setRepeatDelay(0);  // repeat/acceleration is handled by InputManager
 
     // the settings first: the loading screen is drawn with the accent saved in them (V7 Blue when none is)
@@ -189,7 +216,7 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
     // the UI language is Settings > Language (English unless the user chose otherwise), before any screen exists
     i18n::setLanguage(i18n::fromCode(settingsStore.get().language));
     LOG_I("app", "UI language: %s", i18n::code(i18n::language()));
-    applyAccent(false);   // before any screen exists: every shape is built with the saved accent
+    applyTheme(false);    // before any screen exists: every shape is built with the saved theme
     {
         std::string shareWarning;
         smbStore.load(&shareWarning);
@@ -204,6 +231,9 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
     // the loading screen, until the first screen exists (ui/splash.h): above everything, no input, no text
     splash = new ui::Splash(theme::accentPreset());
     add(splash);
+    ui2::load(APP_DATA_DIR);
+    picturesAhead.reset(new ui2::PicturesAhead(*this));
+    splash->setPlain();
     splash->setLayer(SPLASH_LAYER);
     splashShownAt = now();
     splashFrame(true);
@@ -226,6 +256,11 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
     // media servers: a position the server keeps (another client, an earlier session) becomes this console's Resume
     // when the console has none of its own - a local position is never replaced
     vodLibrary.onMovieInfo = [this](const iptv::MovieInfo &mi) {
+        ui2::art().note(currentSession.profile.id, ui2::ArtBook::movie(mi.streamId), mi.backdrop);
+        if (currentSession.profile.isStremioSource() && libraryStore.isFavorite(iptv::ContentType::Movie, mi.streamId)
+            && favtitles::named(mi.name, mi.streamId)) {
+            favoriteTitles.known.insert({"m" + mi.streamId, {mi.name, mi.coverBig}});
+        }
         const iptv::Movie *m = vodLibrary.movies().find(mi.streamId);
         if (!currentSession.profile.isMediaServer() || mi.resumeSeconds < 30 || m == nullptr
             || libraryStore.progressOf(iptv::ContentType::Movie, mi.streamId) != nullptr) {
@@ -244,6 +279,11 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
         LOG_I("mediaserver", "resume position taken from the server for a movie");
     };
     vodLibrary.onSeriesInfo = [this](const iptv::SeriesInfo &si) {
+        ui2::art().note(currentSession.profile.id, ui2::ArtBook::series(si.seriesId), si.series.backdrop);
+        if (currentSession.profile.isStremioSource() && libraryStore.isFavorite(iptv::ContentType::Series, si.seriesId)
+            && favtitles::named(si.series.name, si.seriesId)) {
+            favoriteTitles.known.insert({"s" + si.seriesId, {si.series.name, si.series.cover}});
+        }
         if (!currentSession.profile.isMediaServer()) {
             return;
         }
@@ -454,7 +494,6 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
                                                                            : "from the console test, or it is not valid",
               hwdec::MIN_EXTENDED_DEPTH);
         hw.setEnabled(set.hwDecode);
-        screens::setHardwareGuardNote(set.hwDecode ? nullptr : "hwdec.reason.paused");   // NATIVE6: never off for good
         screens::setGpuNote([this] { return gpuOffNote(); });   // 1.0.1
         player.setHardwareDecoding(hw.usable());
         auto state = [](const crashguard::Feature &f, bool on) {
@@ -497,6 +536,7 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
         return stremioAccount.data().boardLooks();
     });
     imageLoader.setEnabled(settingsStore.get().loadImages);
+    applyConnection();
     ui::setSmoothScrolling(settingsStore.get().smoothScrolling);
 
     // offline downloads: libcurl transport (like the API), files under <data>/downloads/
@@ -529,6 +569,9 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
             return torrentdl::run(*torrentEngine, torrentRoot, job, downloadManager->completedPath(job.item),
                                   [] { return clockx::monotonic(); },
                                   [](double s) { std::this_thread::sleep_for(std::chrono::milliseconds((int) (s * 1000))); });
+        };
+        dc.resolveLink = [this](const dl::Item &it, const std::shared_ptr<std::atomic<bool>> &cancel) {
+            return linkDesk.resolve(it, cancel);
         };
         dc.torrentDiscard = [this, torrentRoot](const dl::Item &it) {
             torrent::Ref r;
@@ -606,10 +649,15 @@ App::App() : C2DRenderer({theme::SCREEN_W, theme::SCREEN_H}),
     screenLayer->setFillColor(theme::none());
     add(screenLayer);
 
-    toastBox = ui::box(this, FloatRect(0, 0, 900, 76), theme::surfaceElevated(), theme::RADIUS_BUTTON);
+    flight = new ui2::Flight();       // over the pages: a picture on its way back to its card
+    add(flight);
+    sideMenu = new ui2::SideMenu();   // above the pages, below the messages
+    add(sideMenu);
+
+    toastBox = ui2::appear(this, FloatRect(0, 0, 900, 76), theme::surfaceElevated(), 0, -20);
     // at the top: the bottom belongs to the hints, and in the players to the progress bar
     toastBox->setOrigin(Origin::Top);
-    toastBox->setPosition(theme::SCREEN_W / 2, layout::home::NAV_Y + layout::home::NAV_H + 8);
+    toastBox->setPosition(theme::SCREEN_W / 2, 44.0f);
     toastText = ui::label(toastBox, "", theme::BODY, 0, ui::Label::centerOffset(theme::BODY, 76),
                           ui::Weight::SemiBold);
     toastText->setAlign(ui::Align::Center, 900);
@@ -656,6 +704,7 @@ void App::splashFrame(bool force) {
         return;
     }
     splash->tick(t);
+    ui2::prepareGlyphs(0.004);
     inDrawPass = true;   // no app logic inside this frame: the app is still being built
     C2DRenderer::flip(true, false);
     inDrawPass = false;
@@ -682,6 +731,8 @@ App::~App() {
     if (failed) {
         return;   // nothing was started (main.cpp does not delete a failed App; kept safe anyway)
     }
+    ui2::saveArt();
+    ui2::picturesAtOnce();   // from here on, while the renderer is there
     exitflow::boundary(exitflow::Stage::StopMpv,true);
     player.stop();
     player.answerHooks();   // nothing reads mpv's events from here on: a film that was just opening ends now
@@ -898,7 +949,11 @@ void App::syncDownloadProfiles() {
 
 void App::setPlaybackActive(bool active, bool live) {
     livePlayback = active && live;
+    if (active) {
+        ui2::pictures().flush();   // before the first picture of a film, never beside it
+    }
     downloadManager->setPlaybackActive(active);
+    vodLibrary.setPlaying(active);
 #if V7_NATIVE
     applyHdrOutput();
 #endif
@@ -980,6 +1035,12 @@ void App::setDiagnosticPlayback(bool active, int picture, int smooth, bool live,
     }
 }
 
+void App::applyConnection() {
+    const connection::Rules rules = connection::rulesOf(settingsStore.get().connection);
+    imageLoader.setConnection(rules);
+    vodLibrary.setListsAge(rules.listsAge);
+}
+
 void App::applyEnhancement() {
     const Settings &s = settingsStore.get();
     // NG25: Lite runs picture restoration and motion smoothing Off (the saved choices stay as they are)
@@ -994,7 +1055,7 @@ void App::applyEnhancement() {
     // nothing. Only Validation's engineering steps allow it (setDiagnosticPlayback)
     enhance::Control::get().setLargeSmoothing(false);
 #else
-    enhance::Control::get().setLargeSmoothing(true);   // the classic configuration: as before
+    enhance::Control::get().setLargeSmoothing(false);  // the interface says so for every 4K video
 #endif
     // NATIVE6: the video playing is larger than 1080p and plays as it is: no processing at all, so neither the
     // graphics processor's drawing (its warm-up and comparisons cost the 4K decoder: NATIVE5-FIX6's play-4k-film-default
@@ -1359,6 +1420,7 @@ void App::applyLanguage(bool rebuildScreens) {
     i18n::setLanguage(i18n::fromCode(settingsStore.get().language));
     applyKeyboardLayout();   // "auto" follows the language
     LOG_I("app", "UI language changed to %s", i18n::code(i18n::language()));
+    ui2::restartGlyphs();
     if (rebuildScreens) {
         // every screen builds its labels when it is created: start over at the root, back in Settings
         replaceAll(currentSession.connected || currentSession.offline ? screens::makeHome(*this) : firstScreen());
@@ -1366,12 +1428,28 @@ void App::applyLanguage(bool rebuildScreens) {
     }
 }
 
-void App::applyAccent(bool rebuildScreens) {
-    theme::setAccent(palette::accentIndex(settingsStore.get().accentColor.c_str()));
-    LOG_I("app", "accent color: %s", theme::accentPreset().key);
+void App::applyTheme(bool rebuildScreens, bool themesPage) {
+    const Settings &set = settingsStore.get();
+    const int face = (int) theme::look().face;
+    theme::wear(palette::lookIndex(set.theme.c_str()), palette::toneIndex(set.themeTone(set.theme).c_str()),
+                set.themeAccent ? theme::OWN_ACCENT : palette::accentIndex(set.accentColor.c_str()));
+    ui::setTitleFace((int) theme::look().face);
+    if (rebuildScreens && face != (int) theme::look().face) {
+        ui2::restartGlyphs();
+    }
+    setClearColor(theme::background());
+    LOG_I("app", "theme: %s, colour: %s, accent: %s", theme::look().key,
+          theme::toneIndex() < 0 ? "own" : palette::TONES[theme::toneIndex()].key, theme::accentPreset().key);
+    if (sideMenu != nullptr) {          // these outlive the screens
+        sideMenu->recolour();
+        toastText->setColor(theme::textPrimary());
+    }
     if (rebuildScreens) {
         replaceAll(currentSession.connected || currentSession.offline ? screens::makeHome(*this) : firstScreen());
         push(screens::makeSettings(*this, screens::SettingsPage::Appearance));
+        if (themesPage) {
+            push(screens::makeThemes(*this));
+        }
     }
 }
 
@@ -1396,12 +1474,12 @@ void App::toast(const std::string &message, ToastKind kind) {
                            h == 76.0f ? ui::Label::centerOffset(theme::BODY, 76) : 20.0f);
     toastBox->setSize(w, h);
     toastBox->setOrigin(Origin::Top);
-    toastBox->setPosition(theme::SCREEN_W / 2, layout::home::NAV_Y + layout::home::NAV_H + 8);
+    toastBox->setPosition(theme::SCREEN_W / 2, 44.0f);
     toastText->setAlign(ui::Align::Center, w);
     toastBox->setFillColor(kind == ToastKind::Error ? theme::dangerSurface() : kind == ToastKind::Success
                                                                          ? theme::successSurface()
                                                                          : theme::surfaceElevated());
-    toastBox->setVisibility(Visibility::Visible);
+    toastBox->setShown(true);        // on its way out: it comes back
     toastUntil = now() + 3.5;
     requestRedraw();
 }
@@ -1424,26 +1502,34 @@ void App::replaceAll(Screen *screen) {
 void App::applyNavigation() {
     std::vector<std::pair<int, Screen *>> ops;
     ops.swap(pendingOps);
+    const int before = top() != nullptr && !top()->isModal() ? top()->navSection() : 0;   // the section left
     for (auto &op: ops) {
         if (op.first == 0) {
             if (top()) {
                 top()->onPause();
             }
+            flight->leave(top(), false, now());
+            comeIn(op.second, op.second, before);
             screenLayer->add(op.second);
             stack.push_back(op.second);
             LOG_V("nav", "push %s", op.second->name());
             op.second->onEnter();
+            noConfirmUntil = now() + ui2::OpenGuard::SECONDS;
         } else if (op.first == 1) {
             if (stack.empty()) {
                 continue;
             }
             Screen *s = stack.back();
+            flight->leave(s, true, now());
             stack.pop_back();
             screenLayer->remove(s);
             graveyard.push_back(s);
             LOG_V("nav", "pop %s", s->name());
             if (top()) {
                 top()->onResume();
+            }
+            if (top() != nullptr && !s->isModal()) {
+                comeIn(top(), s, before);
             }
         } else {
             for (auto *s: stack) {
@@ -1468,6 +1554,9 @@ void App::updateVisibility() {
         stack[(size_t) i]->setVisibility(visible ? Visibility::Visible : Visibility::Hidden);
         if (visible && !stack[(size_t) i]->isModal()) {
             visible = false;  // screens below an opaque screen are not drawn
+        }
+        if (visible && stack[(size_t) i]->coversBelow() && (i == 0 || !stack[(size_t) i - 1]->ticksUnderModal())) {
+            visible = false;
         }
     }
 }
@@ -1517,10 +1606,21 @@ void App::logic() {
     if (shoulderWalk.walking() && !input.held(shoulderButton)) {
         finishShoulderWalk();   // NEXT1-FIX1: the held L1 / R1 was let go: the highlighted destination opens
     }
+    const std::vector<InputEvent> *pressed = &input.events();
+#ifdef PS4IPTV_ENGINEERING
+    if (measurement != nullptr) {   // the measurement presses the buttons; the viewer's Circle ends it
+        measurement->watch(*pressed);
+        pressed = &measurement->next(t);
+    }
+#endif
     actions::DeviceTracker &device = actions::tracker();
     const unsigned deviceGen = device.generation();
-    for (const auto &e: input.events()) {
+    for (const auto &e: *pressed) {
         device.controllerInput();   // a real press / repeat: the hints follow the controller
+        if (menuInput(e)) {
+            requestRedraw();
+            continue;
+        }
         if ((e.button == PadButton::L1 || e.button == PadButton::R1) && switchSection(e.button == PadButton::L1 ? -1 : 1,
                                                                                          e.repeat)) {
             requestRedraw();
@@ -1566,6 +1666,8 @@ void App::logic() {
     if (jobSystem.pump() > 0) {
         requestRedraw();
     }
+    tickFavoriteTitles(t);
+    tickDownloadLinks();
     applyPendingPlaylist();   // a refreshed playlist waiting for the live player to close
     // NG25: a subtitle check reads a film's file only while no stream is open and no download transfers
     subtitleCheck.update(player.state() != PlaybackState::Idle || (downloadManager && downloadManager->playbackActive()),
@@ -1591,14 +1693,15 @@ void App::logic() {
         }
     }
     if (toastBox->isVisible() && t > toastUntil) {
-        toastBox->setVisibility(Visibility::Hidden);
+        toastBox->setShown(false);
         requestRedraw();
     }
     if (t >= nextClockTick) {
         nextClockTick = t + 1.0;   // the navigation's clock on every page (drawn at the next redraw, at most 1 s later)
-        ui::TopNav::setClocks(clockx::localTime());
+        ui2::setClocks(clockx::localTime());
     }
     applyNavigation();
+    tickInterface(t);
     loopwatch::mark(loopwatch::SCREENS);
 }
 
@@ -1617,13 +1720,8 @@ bool App::switchSection(int dir, bool repeat) {
         }
         if (shoulderWalk.step(dir, (int) dest.size())) {
             const int at = shoulderWalk.highlighted();
-            const screens::Section d = dest[(size_t) at];
-            // the icons' caption, as Home names them
-            const char *caption = d == screens::Section::Search ? "home.search" : d == screens::Section::Favorites
-                                  ? "home.favorites" : d == screens::Section::Downloads ? "home.downloads"
-                                  : d == screens::Section::Settings ? "home.settings"
-                                  : d == screens::Section::Source ? "home.switch_source" : nullptr;
-            ui::TopNav::setWalkFocus(at, caption != nullptr ? i18n::tr(caption) : std::string());
+            showSideMenu(at);   // the walk is seen in the side menu
+            return true;
         }
         return true;
     }
@@ -1676,10 +1774,12 @@ bool App::openDestination(int index) {
         return false;
     }
     const screens::Section target = dest[(size_t) index];
-    // NEXT3 §11: the source chip is no page: back to Home, which focuses it (the active source stays)
-    const bool chip = target == screens::Section::Source;
-    Screen *page = target == screens::Section::Home || chip ? nullptr : screens::destinationPage(*this, target);
-    if (page == nullptr && target != screens::Section::Home && !chip) {
+    if (target == screens::Section::Source) {
+        showSideMenu(index);   // no page: the menu waits on it (Cross opens the source selector)
+        return true;
+    }
+    Screen *page = target == screens::Section::Home ? nullptr : screens::destinationPage(*this, target);
+    if (page == nullptr && target != screens::Section::Home) {
         return false;
     }
     for (int k = (int) stack.size() - 1; k > home; k--) {
@@ -1687,12 +1787,6 @@ bool App::openDestination(int index) {
     }
     if (page != nullptr) {
         push(page);
-    }
-    if (chip && !stack[(size_t) home]->focusSourceChip()) {
-        return false;
-    }
-    if (!chip && target == screens::Section::Home) {
-        stack[(size_t) home]->leaveSourceChip();
     }
     return true;
 }
@@ -1702,7 +1796,11 @@ void App::finishShoulderWalk() {
         return;
     }
     const int to = shoulderWalk.release();
-    ui::TopNav::setWalkFocus(-1);
+    const std::vector<screens::Section> places = screens::destinations();
+    const int seen = sideMenu->focused();
+    if (sideMenu->isOpen() && !(seen >= 0 && seen < (int) places.size() && places[(size_t) seen] == screens::Section::Source)) {
+        sideMenu->close(now());
+    }
     Screen *s = top();
     if (to >= 0 && s != nullptr && !s->isModal() && pendingOps.empty()) {
         const int from = s->navSection();
@@ -1716,6 +1814,13 @@ void App::finishShoulderWalk() {
 
 void App::onKey(const kbd::Event &k) {
     Screen *s = top();
+    if (sideMenu->isOpen()) {
+        InputEvent m;
+        if (actions::route(k, ui::HintBar::declared(sideMenu), m)) {
+            menuInput(m);
+        }
+        return;
+    }
     if (s == nullptr || s->handleKey(k)) {
         return;
     }
@@ -1726,9 +1831,214 @@ void App::onKey(const kbd::Event &k) {
         if ((e.button == PadButton::L1 || e.button == PadButton::R1) && switchSection(e.button == PadButton::L1 ? -1 : 1)) {
             return;   // §15: Tab / Shift+Tab on a section's page, as L1 / R1
         }
+        if (menuInput(e)) {
+            return;
+        }
         s->handleInput(e);
     }
 }
+
+void App::showSideMenu(int focused) {
+    const std::vector<screens::Section> dest = screens::destinations();
+    std::vector<ui2::SideMenu::Entry> entries;
+    int current = -1;
+    const int here = top() != nullptr ? top()->navSection() : 0;
+    for (size_t i = 0; i < dest.size(); i++) {
+        ui2::SideMenu::Entry e;
+        e.text = ui2::sectionName(dest[i]);
+        e.icon = ui2::sectionIcon(dest[i]);
+        if (dest[i] == screens::Section::Downloads) {
+            const int running = downloadManager->totals().active;
+            e.note = running > 0 ? std::to_string(running) : "";
+        }
+        current = (int) dest[i] == here ? (int) i : current;
+        entries.push_back(e);
+    }
+    if (entries.empty()) {
+        return;
+    }
+    sideMenu->open(entries, (int) screens::tabSections().size(), dest.back() == screens::Section::Source, current,
+                   focused >= 0 ? focused : std::max(0, current), now());
+    requestRedraw();
+}
+
+void App::openSideMenu() { showSideMenu(-1); }
+
+void App::goFromMenu(int index) {
+    const std::vector<screens::Section> dest = screens::destinations();
+    if (index < 0 || index >= (int) dest.size() || top() == nullptr) {
+        return;
+    }
+    sideMenu->close(now());
+    if (dest[(size_t) index] == screens::Section::Source) {
+        // as before: the source selector opens over Home (its Back keeps the source)
+        if (top()->topSection() == (int) screens::Section::Home || openDestination(0)) {
+            push(screens::makeSourceSwitcher(*this));
+        }
+        return;
+    }
+    if ((int) dest[(size_t) index] != top()->navSection()) {
+        openDestination(index);
+    }
+}
+
+bool App::menuInput(const InputEvent &e) {
+    lastPress = now();
+    if (e.button == PadButton::Cross && !e.repeat && lastPress < noConfirmUntil) {
+        return true;   // a second press meant for the page before
+    }
+    if (!sideMenu->isOpen()) {
+        Screen *s = top();
+        if (e.button != PadButton::Left || e.repeat || s == nullptr || s->isModal() || s->navSection() == 0
+            || !pendingOps.empty() || !s->atLeftEdge()) {
+            return false;
+        }
+        s->onMenu();
+        openSideMenu();
+        return true;
+    }
+    switch (e.button) {
+        case PadButton::Up:
+        case PadButton::Down:
+            sideMenu->step(e.button == PadButton::Up ? -1 : 1);
+            return true;
+        case PadButton::L1:
+        case PadButton::R1: {
+            if (e.repeat) {
+                return !shoulderWalk.walking();   // a held button's walk goes on (switchSection)
+            }
+            // from the place that is highlighted: at the page's own place, its neighbour, as with the menu closed
+            const int dir = e.button == PadButton::L1 ? -1 : 1;
+            const int to = sideMenu->focused() + dir;
+            if (to >= 0 && to < (int) screens::destinations().size()) {
+                if (screens::destinations()[(size_t) to] == screens::Section::Source) {
+                    sideMenu->focus(to);
+                } else {
+                    goFromMenu(to);
+                }
+                if (input.held(e.button)) {
+                    shoulderWalk.start(to, dir);
+                    shoulderButton = e.button;
+                }
+            }
+            return true;
+        }
+        case PadButton::Cross:
+            if (!e.repeat) {
+                goFromMenu(sideMenu->focused());
+            }
+            return true;
+        case PadButton::Right:
+        case PadButton::Circle:
+            if (!e.repeat) {
+                sideMenu->close(now());
+            }
+            return true;
+        default:
+            return true;   // the page below has no focus while the menu is open
+    }
+}
+
+// a page on its way in (ui2/layer.h). Section to section: from the side the menu's order says; a page opened from
+// another from the right, back from the left; with a picture on its way (Flight) the page only appears around it
+void App::comeIn(Screen *page, const Screen *cause, int before) {
+    const Screen::Arrival how = page->arrival();
+    if (!ui::smoothScrolling() || how == Screen::Arrival::None) {
+        return;
+    }
+    if (how == Screen::Arrival::Rise) {
+        page->arrive(0, 24, ui2::PANEL, false);
+    } else if (how == Screen::Arrival::Panel) {
+        page->arrive(120, 0, ui2::PANEL, false);
+    } else if (before != 0 && page->navSection() != 0) {
+        if (before == page->navSection() && page != cause) {
+            return;
+        }
+        const std::vector<screens::Section> places = screens::destinations();
+        const auto at = [&places](int s) { return std::find(places.begin(), places.end(), (screens::Section) s) - places.begin(); };
+        page->arrive(at(page->navSection()) < at(before) ? -44.0f : 44.0f, 0, ui2::PANEL, true);
+    } else if (flight->wanting()) {
+        page->arrive(0, 0, ui2::Flight::OPEN, false);
+    } else {
+        page->arrive(page == cause ? 44.0f : -44.0f, 0, ui2::PANEL, false);
+    }
+}
+
+void App::draw(c2d::VertexArray *shape, const c2d::Transform &transform, c2d::Texture *texture) {
+    const ui2::Layer &layer = ui2::Layer::current();
+    if (shape != nullptr && !layer.plain()) {
+        ui2::smooth::shift(*shape, transform, texture, layer, [this](c2d::VertexArray *v, const c2d::Transform &t, c2d::Texture *x) {
+            drawShape(v, t, x);
+        });
+        return;
+    }
+    drawShape(shape, transform, texture);
+}
+
+void App::drawShape(c2d::VertexArray *shape, const c2d::Transform &transform, c2d::Texture *texture) {
+    if (shape == nullptr
+        || !ui2::smooth::draw(*shape, transform, texture, [this](c2d::VertexArray *v, const c2d::Transform &t, c2d::Texture *x) {
+               C2DRenderer::draw(v, t, x);
+           })) {
+        C2DRenderer::draw(shape, transform, texture);
+    }
+}
+
+void App::tickInterface(double t) {
+    if (sideMenu->isOpen() && (top() == nullptr || top()->isModal() || top()->navSection() == 0)) {
+        sideMenu->close(t, true);   // something else came on top
+    }
+    if (sideMenu->tick(t)) {
+        requestRedraw();
+    }
+    flight->arrive(top(), now());   // the page on top may just have been built: from now, not from this pass's start
+    if (flight->tick(now())) {
+        requestRedraw();
+    }
+    const bool moving = sideMenu->moving(t) || flight->moving(t) || ui::scrolling(t) || t - lastPress < 0.1 || (top() != nullptr && top()->animating());
+    if (ui2::pictures().tick(t, moving)) {
+        const ui2::DeferredFree::Stats &d = ui2::pictures().stats();
+        LOG_V("ui2", "pictures given back: %llu in %llu batches", (unsigned long long) d.freed, (unsigned long long) d.batches);
+    }
+    if (splash != nullptr) {
+        ui2::prepareGlyphs(0.003);
+    }
+    Screen *page = top();
+    const bool downloading = downloadManager && !downloadManager->live().key.empty();
+    const bool streaming = player.state() != PlaybackState::Idle || (downloadManager && downloadManager->playbackActive());
+    // UI7: what the stream leaves of the connection (http.h): all of it is the stream's until it plays with a reserve
+    const bool rolling = player.state() == PlaybackState::Playing || player.state() == PlaybackState::Paused;
+    http::setLine(!streaming ? http::Line::Free
+                  : rolling && player.info().cacheSeconds >= (livePlayback ? 2 : 10) ? http::Line::Shared : http::Line::Needed);
+    bool ahead = page != nullptr && splash == nullptr && !page->isModal() && page->navSection() != 0;
+#ifdef PS4IPTV_ENGINEERING
+    ahead = ahead && measurement == nullptr;
+#endif
+    picturesAhead->tick(t, page, moving, streaming, downloading, ahead);
+    // UI7: a living theme's light; it rests while a film plays and when nobody is there
+    if (ui2::Living::get().tick(t, streaming || splash != nullptr || t - lastPress > 300)) {
+        requestRedraw();
+    }
+#ifdef PS4IPTV_ENGINEERING
+    if (measurement != nullptr && measurement->done()) {
+        measurement.reset();
+    }
+#endif
+}
+
+void App::applyInterface() {
+    sideMenu->close(now(), true);
+    replaceAll(currentSession.connected || currentSession.offline ? screens::makeHome(*this) : firstScreen());
+    push(screens::makeSettings(*this));
+}
+
+#ifdef PS4IPTV_ENGINEERING
+void App::startInterfaceMeasurement() {
+    if (measurement == nullptr) {
+        measurement.reset(new ui2::Measure(*this));
+    }
+}
+#endif
 
 static_assert(crashguard::SYSTEM_UI == exitflow::SystemUi, "one label");   // i18n-exempt: a compile-time check
 
@@ -1774,6 +2084,7 @@ void App::run() {
             LOG_I("lifecycle","system close request signal=%d; main owns teardown",exitflow::requestedSignal());
             running=false; break;
         }
+        [[maybe_unused]] const double passFrom = now();
         loopwatch::beginPass();   // NG13-FIX2: where a long pass spends its time (player/loop_watch.h)
         c2d::Renderer::flip(false, true);  // input + logic only, no GPU work
         if (!running) {
@@ -1842,8 +2153,10 @@ void App::run() {
         }
         bool timed = redrawAt > 0 && t >= redrawAt;
         bool animating = splash != nullptr || ui::scrolling(t);
+        animating = animating || sideMenu->moving(t) || flight->moving(t);
         for (int i = (int) stack.size() - 1; i >= 0 && !animating; i--) {
             animating = stack[(size_t) i]->animating();   // the top screen and those visible under modal ones
+            animating = animating || stack[(size_t) i]->arriving();
             if (!stack[(size_t) i]->isModal()) {
                 break;
             }
@@ -1884,9 +2197,19 @@ void App::run() {
             inDrawPass = false;
             loopwatch::endPass();
             lastDraw = t;
+#ifdef PS4IPTV_ENGINEERING
+            if (measurement != nullptr) {
+                measurement->passed(passFrom, now(), true);
+            }
+#endif
             startup::tracker().firstFrame();   // once: startup complete (the crash guard's state file says so)
         } else {
             SDL_Delay((Uint32) IDLE_SLEEP_MS);
+#ifdef PS4IPTV_ENGINEERING
+            if (measurement != nullptr) {
+                measurement->passed(passFrom, now(), false);
+            }
+#endif
         }
     }
     LOG_I("app", "main loop ended");
@@ -1899,27 +2222,164 @@ void App::run() {
     exitflow::boundary(exitflow::Stage::SaveProgress,false);
 }
 
-void App::favoriteChanged(iptv::ContentType type, const std::string &id, bool on) {
+void App::favoriteChanged(iptv::ContentType type, const std::string &id, bool on, const std::string &name,
+                          const std::string &poster) {
     if (!currentSession.profile.isStremioSource() || type == iptv::ContentType::Live) {
         return;
     }
+    const bool movie = type == iptv::ContentType::Movie;
+    if (favtitles::named(name, id)) {
+        favoriteTitles.known[(movie ? "m" : "s") + id] = {name, poster};
+    }
+    const std::pair<std::string, std::string> title = titleKnown(type, id);
     StremioAccount::Title t;
     t.id = id;
     t.videoId = id;
-    if (type == iptv::ContentType::Movie) {
-        t.type = "movie";   // i18n-exempt: Stremio types
-        if (const iptv::Movie *m = vodLibrary.movies().find(id)) {
-            t.name = m->title.empty() ? m->name : m->title;
-            t.poster = m->icon;
+    t.type = movie ? "movie" : "series";   // i18n-exempt: Stremio types
+    t.name = title.first;
+    t.poster = title.second;
+    stremioAccount.favorite(t, on);
+}
+
+std::pair<std::string, std::string> App::titleKnown(iptv::ContentType type, const std::string &id) const {
+    const bool movie = type == iptv::ContentType::Movie;
+    auto at = favoriteTitles.known.find((movie ? "m" : "s") + id);
+    if (at != favoriteTitles.known.end()) {
+        return at->second;
+    }
+    if (movie) {
+        const iptv::Movie *m = vodLibrary.movies().find(id);
+        if (m != nullptr && favtitles::named(m->title, id)) {
+            return {m->title, m->icon};
         }
     } else {
-        t.type = "series";   // i18n-exempt: Stremio types
-        if (const iptv::Series *s = vodLibrary.series().find(id)) {
-            t.name = s->name;
-            t.poster = s->cover;
+        const iptv::Series *s = vodLibrary.series().find(id);
+        if (s != nullptr && favtitles::named(s->title, id)) {
+            return {s->title, s->cover};
         }
     }
-    stremioAccount.favorite(t, on);
+    const stremio_api::LibraryItem *i = stremioAccount.data().item(id);
+    if (i != nullptr && favtitles::named(i->name, id)) {
+        return {i->name, i->poster};
+    }
+    for (const HistoryEntry &h: libraryStore.history()) {
+        if (h.type == type && (movie ? h.id : h.seriesId) == id && favtitles::named(movie ? h.name : h.seriesName, id)) {
+            return {movie ? h.name : h.seriesName, h.icon};
+        }
+    }
+    return {};
+}
+
+// true: something is still to be asked for
+template<typename T>
+bool App::showFavorites(const iptv::ItemCatalog<T> &list, iptv::ContentType type) {
+    const bool movie = type == iptv::ContentType::Movie;
+    std::vector<T> titles;
+    std::string what = std::to_string(vodLibrary.listVersion(movie));
+    bool more = false;
+    for (const std::string &id: favtitles::lacking(list, libraryStore.favorites(type))) {
+        const std::pair<std::string, std::string> title = titleKnown(type, id);
+        if (!title.first.empty()) {
+            titles.push_back(favtitles::title((const T *) nullptr, id, title.first, title.second));
+            what += " " + id;
+            continue;
+        }
+        const std::string key = (movie ? "m" : "s") + id;
+        if (favoriteTitles.asked[key] >= 2 || favoriteTitles.asked.size() > 60 || vodLibrary.offline()) {
+            continue;
+        }
+        more = true;
+        if (vodLibrary.asking(key) || vodLibrary.glancing()) {
+            continue;       // one at a time, and never in the way of what a page asked for
+        }
+        favoriteTitles.asked[key]++;
+        if (movie) {
+            vodLibrary.requestMovieInfo(currentSession.profile, id, true);
+        } else {
+            vodLibrary.requestSeriesInfo(currentSession.profile, id, false, true);
+        }
+    }
+    if (!titles.empty() && what != favoriteTitles.joined[movie ? 0 : 1]) {
+        if (!vodLibrary.join(std::move(titles))) {
+            return true;
+        }
+        favoriteTitles.joined[movie ? 0 : 1] = what;
+    }
+    return more;
+}
+
+void App::tickDownloadLinks() {
+    dl::Item item;
+    if (!linkDesk.take(item)) {
+        return;
+    }
+    const iptv::Profile *source = StremioAccount::findSource(profileStore);
+    if (source == nullptr) {
+        linkDesk.answer(item.key, dl::Link());
+        return;
+    }
+    LOG_I("downloads", "%s: the add-ons are asked for its address", item.fileName.c_str());
+    downloadLinkToken.cancel();
+    auto done = std::make_shared<bool>(false);
+    downloadLinkToken = stremioService.streams(*source, item.kind == dl::Kind::Episode, item.contentId,
+                                               [this, item, done](const StremioService::StreamsUpdate &u) {
+        if (*done || !linkDesk.waiting(item.key)) {
+            return;
+        }
+        const sources::StreamOption *found = nullptr;
+        int best = 0;
+        for (const auto &o: u.options) {
+            const int m = linkdesk::savable(o) ? linkdesk::match(item.link, o) : 0;
+            if (m > best) {
+                best = m;
+                found = &o;
+            }
+        }
+        if (best == 2 || (u.done && found != nullptr)) {
+            *done = true;
+            linkDesk.answer(item.key, linkdesk::linkOf(*found));
+        } else if (u.done) {
+            *done = true;
+            dl::Link none;
+            none.gone = !u.addons.empty() && u.tally.failed == 0;     // an add-on that did not answer may have it
+            linkDesk.answer(item.key, none);
+        }
+    }, StremioService::Asking::Fresh);
+}
+
+void App::tickFavoriteTitles(double t) {
+    if (t < favoriteTitles.at) {
+        return;
+    }
+    favoriteTitles.at = t + 0.5;
+    if (!currentSession.profile.isStremioSource() || libraryStore.profileId() != iptv::ADDON_LIBRARY_ID
+        || player.state() != PlaybackState::Idle
+        || (favoriteTitles.vodSeen == vodLibrary.generation() && favoriteTitles.librarySeen == libraryStore.generation())) {
+        return;
+    }
+    const unsigned vod = vodLibrary.generation(), library = libraryStore.generation();
+    bool more = false;
+    for (const bool movies: {true, false}) {
+        const SectionStatus &st = movies ? vodLibrary.movieStatus() : vodLibrary.seriesStatus();
+        if (st.status == CatalogStatus::Ready) {
+            more |= movies ? showFavorites(vodLibrary.movies(), iptv::ContentType::Movie)
+                           : showFavorites(vodLibrary.series(), iptv::ContentType::Series);
+        }
+    }
+    std::vector<std::pair<iptv::ContentType, std::string>> nameless;
+    for (const auto &i: stremioAccount.data().library) {
+        if (i.name.empty() && stremio_api::inLibrary(i) && (i.type == "movie" || i.type == "series")) {   // i18n-exempt: Stremio types
+            nameless.push_back({i.type == "movie" ? iptv::ContentType::Movie : iptv::ContentType::Series, i.id});   // i18n-exempt
+        }
+    }
+    for (const auto &n: nameless) {
+        const std::pair<std::string, std::string> title = titleKnown(n.first, n.second);
+        stremioAccount.complete(n.second, title.first, title.second);
+    }
+    if (!more) {
+        favoriteTitles.vodSeen = vod;
+        favoriteTitles.librarySeen = library;
+    }
 }
 
 // ------------------------------------------------------------------ NEXT4 §9: the Stremio account, asked in one place

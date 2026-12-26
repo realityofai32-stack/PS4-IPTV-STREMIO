@@ -111,6 +111,7 @@ void JobSystem::workerLoop() {
                 }
             }
             busy++;
+            running[(int) job.priority]++;
             runningTokens.push_back(job.token);
         }
         if (!job.token.canceled()) {
@@ -119,6 +120,7 @@ void JobSystem::workerLoop() {
         {
             std::lock_guard<std::mutex> lock(mutex);
             busy--;
+            running[(int) job.priority]--;
             for (auto it = runningTokens.begin(); it != runningTokens.end(); ++it) {
                 if (it->shared() == job.token.shared()) {
                     runningTokens.erase(it);
@@ -156,6 +158,11 @@ int JobSystem::pump(int maxCallbacks) {
 int JobSystem::pending() const {
     std::lock_guard<std::mutex> lock(mutex);
     return (int) (queues[0].size() + queues[1].size() + queues[2].size() + completed.size()) + busy;
+}
+
+int JobSystem::important() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return (int) (queues[0].size() + queues[1].size()) + running[0] + running[1];
 }
 
 void JobSystem::waitIdle() {

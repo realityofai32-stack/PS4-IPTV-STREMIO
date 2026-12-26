@@ -603,3 +603,23 @@ TEST(autonext_movies_and_live_get_no_episode_context) {
     CHECK(l.size() == 1 && autonext::nextIndex(l, 0, &info, false) == -1);
 }
 
+
+TEST(autonext_the_card_shows_the_episodes_own_picture_first) {
+    SeriesInfo info = catalog();
+    info.series.backdrop = "http://img/wide.jpg";
+    info.seasons[1].episodes[0].image = "http://img/s2e1.jpg";
+    std::vector<VodItem> q = queueOf(info);
+    q[2].image = q[3].image = "http://img/cover.jpg";
+    using Urls = std::vector<std::string>;
+    CHECK(q[2].id == "201" && autonext::cardPictures(q[2], &info, "http://img/known.jpg")
+          == (Urls{"http://img/s2e1.jpg", "http://img/wide.jpg", "http://img/known.jpg", "http://img/cover.jpg"}));
+    // an episode without one: the series' pictures, each once
+    CHECK(autonext::cardPictures(q[3], &info, "http://img/wide.jpg") == (Urls{"http://img/wide.jpg", "http://img/cover.jpg"}));
+    // no catalog in memory (downloads, offline): what the item itself brings; nothing at all: the number stays
+    CHECK(autonext::cardPictures(q[2], nullptr, "") == (Urls{"http://img/cover.jpg"}));
+    CHECK(autonext::cardPictures(VodItem(), nullptr, "").empty());
+    // a cover gets the card beside it; a still, a square and nothing the wide one
+    CHECK(autonext::upright(214, 321) && autonext::upright(500, 600) && autonext::upright(300, 400));
+    CHECK(!autonext::upright(1280, 720) && !autonext::upright(400, 400) && !autonext::upright(500, 590));
+    CHECK(!autonext::upright(0, 300) && !autonext::upright(300, 0));
+}

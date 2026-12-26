@@ -5,6 +5,7 @@
 #include "../../src/storage/profile_store.h"
 #include "../../src/storage/settings_store.h"
 #include "../../src/ui/keyboard_model.h"
+#include "../../src/ui/looks.h"
 #include "../../src/ui/palette.h"
 
 static std::string tempDir(const char *name) {
@@ -106,6 +107,73 @@ TEST(settings_roundtrip_and_defaults) {
     SettingsStore u(dir);
     CHECK(u.deserialize("{\"version\":1,\"unknownKey\":5}", nullptr));
     CHECK(u.get().streamFormat == StreamFormat::Auto);
+}
+
+// UI4, Settings > Appearance > Theme: files from before it, files read by a build from before it, unknown values
+// UI6: every theme's own colours: kept while another is in use, unknown names dropped, older files read as before
+TEST(settings_theme_colours_are_each_themes_own) {
+    std::string dir = tempDir("settings-theme-colours");
+    SettingsStore s(dir);
+    CHECK(s.get().themeColours.empty() && s.get().themeTone("midnight").empty());
+    s.get().theme = "midnight";
+    s.get().themeColours["midnight"] = {"red", ""};
+    s.get().themeColours["cinema"] = {"blue", "teal"};
+    s.get().themeColours["neon"] = {"", "orange"};
+    s.get().themeColours["gone"] = {"red", "red"};
+    s.get().themeColours["nord"] = {"no-such-colour", ""};
+    SettingsStore r(dir);
+    CHECK(r.deserialize(s.serialize(), nullptr));
+    CHECK_EQ(r.get().themeColours.size(), (size_t) 3);
+    CHECK(r.get().themeTone("midnight") == "red" && r.get().themeColours["midnight"].accent.empty());
+    CHECK(r.get().themeTone("cinema") == "blue" && r.get().themeColours["cinema"].accent == "teal");
+    CHECK(r.get().themeTone("neon").empty() && r.get().themeColours["neon"].accent == "orange");
+    CHECK(r.get().theme == "midnight" && r.get().themeAccent);
+    // a file from before them, and broken ones
+    CHECK(r.deserialize("{\"version\":2,\"uiDesign\":2,\"theme\":\"ember\"}", nullptr));
+    CHECK(r.get().theme == "ember" && r.get().themeColours.empty());
+    for (const char *bad: {"12", "null", "[]", "\"x\"", "{\"ember\":5}", "{\"ember\":{\"colour\":7}}", "{\"ember\":{}}"}) {
+        CHECK(r.deserialize(std::string("{\"version\":2,\"uiDesign\":2,\"theme\":\"ember\",\"themeColours\":") + bad + "}", nullptr));
+        CHECK(r.get().theme == "ember" && r.get().themeColours.empty());
+    }
+    // UI7: a theme of UI6 that is gone opens in the nearest one; the colours chosen for it are not the other's
+    CHECK(r.deserialize("{\"version\":2,\"uiDesign\":2,\"theme\":\"rose\",\"themeColours\":{\"rose\":{\"colour\":\"red\"},\"dusk\":{\"colour\":\"blue\"}}}", nullptr));
+    CHECK(r.get().theme == "dusk" && r.get().themeColours.size() == 1 && r.get().themeTone("dusk") == "blue");
+}
+
+TEST(settings_theme_keeps_older_choices_and_survives_older_builds) {
+    std::string dir = tempDir("settings-theme");
+    SettingsStore s(dir);
+    CHECK(s.load());
+    CHECK(s.get().theme == "v7" && s.get().themeAccent);
+    // from before the themes: a colour that was chosen stays, V7 White is the theme's own
+    SettingsStore old(dir);
+    CHECK(old.deserialize("{\"version\":2,\"uiDesign\":2,\"accentColor\":\"teal\",\"language\":\"tr\"}", nullptr));
+    CHECK(old.get().theme == "v7" && !old.get().themeAccent && old.get().accentColor == "teal" && old.get().language == "tr");
+    CHECK(old.deserialize("{\"version\":2,\"uiDesign\":2,\"accentColor\":\"white\"}", nullptr));
+    CHECK(old.get().theme == "v7" && old.get().themeAccent);
+    // an old default that becomes White follows the theme too
+    CHECK(old.deserialize("{\"version\":2,\"accentColor\":\"blue\"}", nullptr));
+    CHECK(old.get().accentColor == "white" && old.get().themeAccent);
+    // every theme survives a round trip; the chosen colour is kept beside it, where an older build reads it
+    for (const palette::Look &l: palette::LOOKS) {
+        for (bool own: {true, false}) {
+            SettingsStore w(dir), r(dir);
+            w.get().theme = l.key;
+            w.get().themeAccent = own;
+            w.get().accentColor = "purple";
+            CHECK(r.deserialize(w.serialize(), nullptr));
+            CHECK(r.get().theme == l.key && r.get().themeAccent == own && r.get().accentColor == "purple");
+            CHECK(w.serialize().find("\"accentColor\": \"purple\"") != std::string::npos);
+        }
+    }
+    for (const char *bad: {"\"no-such-theme\"", "12", "null", "[]", "\"\""}) {
+        CHECK(old.deserialize(std::string("{\"version\":2,\"uiDesign\":2,\"theme\":") + bad + ",\"themeAccent\":\"x\"}", nullptr));
+        CHECK(old.get().theme == "v7" && old.get().themeAccent);
+    }
+    // memory holding an unknown name writes a known one
+    SettingsStore odd(dir);
+    odd.get().theme = "gone";
+    CHECK(odd.serialize().find("\"theme\": \"v7\"") != std::string::npos);
 }
 
 // Settings > Appearance > Accent color: persisted, migrated from older files, invalid values fall back

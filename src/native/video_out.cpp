@@ -298,6 +298,11 @@ namespace native {
         return rc;
     }
 
+    double VideoOut::sinceBlank(const VblankStatus &s) {
+        const uint64_t now = sceKernelGetProcessTime();
+        return s.processTime == 0 || now < s.processTime ? -1 : (double) (now - s.processTime) * 1e-6;
+    }
+
     bool VideoOut::waitFlip(int64_t arg, double seconds) {
         const uint64_t until = sceKernelGetProcessTime() + (uint64_t) (seconds * 1e6);
         FlipStatus s;
@@ -341,6 +346,8 @@ namespace native {
     int VideoOut::flip(int, int64_t) { return -1; }
     int VideoOut::flipStatus(FlipStatus &) { return -1; }
     int VideoOut::vblank(VblankStatus &) { return -1; }
+    double VideoOut::sinceBlank(const VblankStatus &) { return -1; }
+
     bool VideoOut::waitFlip(int64_t, double) { return false; }
     double VideoOut::measureRefresh(double) { return 0; }
 }

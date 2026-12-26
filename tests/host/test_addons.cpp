@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "check.h"
+#include "../../src/app/stream_texts.h"
 #include "../../src/app/source_info.h"
 #include "../../src/app/stream_choice.h"
 #include "../../src/core/json.h"
@@ -288,6 +289,47 @@ TEST(stream_choice_keeps_the_account_layout_and_continues) {
     CHECK_EQ(streamchoice::continuing(ep, nullptr, &series), ep.size());
     series.bingeGroup.clear();
     CHECK(!streamchoice::remembersAny(nullptr, &series));   // nothing a series entry could find
+}
+
+// a reconnect asks the add-ons again and they answer one after the other: the stream chosen for this playback is waited
+// for, never replaced by the one the title was remembered by before
+TEST(stream_choice_wanted_keeps_what_was_chosen) {
+    const std::vector<sources::StreamOption> first = {option("http://a/1", "a", "720p"), option("http://a/2", "a", "1080p", "a-1080")};
+    std::vector<sources::StreamOption> all = first;
+    all.push_back(option("http://b/1", "b", "4K"));
+    const streamchoice::Remembered old = streamchoice::remember(all[0], true, 1), chosen = streamchoice::remember(all[2], true, 2);
+    const std::string key = streamchoice::pickKey(all[2]);
+    // nothing chosen: what the title continues from
+    CHECK_EQ(streamchoice::wanted(first, "", "", &old, nullptr), (size_t) 0);
+    CHECK_EQ(streamchoice::wanted(first, "", "", nullptr, nullptr), first.size());
+    // picked by hand or playing before the reconnect: its add-on has not answered yet, then it has
+    for (const auto &k: {std::pair<std::string, std::string>{key, ""}, {"", key}, {key, key}}) {
+        CHECK_EQ(streamchoice::wanted(first, k.first, k.second, &old, nullptr), first.size());
+        CHECK_EQ(streamchoice::wanted(all, k.first, k.second, &old, nullptr), (size_t) 2);
+    }
+    // the one playing counts before the one picked earlier
+    CHECK_EQ(streamchoice::wanted(all, streamchoice::pickKey(all[1]), key, &old, nullptr), (size_t) 1);
+    // an episode: a series' release only when the stream chosen is the one that played for it
+    streamchoice::Remembered series;
+    series.addon = "org.a";
+    series.bingeGroup = "a-1080";
+    CHECK_EQ(streamchoice::wanted(first, key, "", &old, &series), first.size());
+    CHECK_EQ(streamchoice::wanted(first, key, "", &chosen, &series), (size_t) 1);
+}
+
+// what a stream says is read once and kept: the same answer, for texts that only differ in where they are cut as well
+TEST(stream_texts_are_read_once) {
+    for (int k = 0; k < 3; k++) {
+        const quality::Advertised a = streamtexts::parse("Add-on 1080p", "x265 DDP5.1 TR Dublaj", "Film.mkv");
+        CHECK(a.height == 1080 && a.videoCodec == "HEVC" && a.audioCodec == "DD+" && a.audioChannels == 6 && a.dubbed);
+        CHECK(a.languages.size() == 1 && a.languages[0] == "tur");
+        CHECK_EQ(streamtexts::parse("Add-on 1", "080p", "").height, 0);
+        CHECK_EQ(streamtexts::parse("Add-on 1080p", "", "").height, 1080);
+    }
+    for (int i = 0; i < 9000; i++) {   // more than are kept
+        CHECK_EQ(streamtexts::parse("720p " + std::to_string(i), "", "").height, 720);
+    }
+    CHECK_EQ(streamtexts::parse("Add-on 1080p", "x265 DDP5.1 TR Dublaj", "Film.mkv").height, 1080);
 }
 
 // 1.0.0: an add-on that lists its 4K streams first (Torrentio's answer for John Wick 3 on 2026-12-12: 482 streams,

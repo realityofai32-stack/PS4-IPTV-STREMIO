@@ -49,8 +49,10 @@ namespace gpu {
         // 1080p film plays, NATIVE5-FIX6 report), and NATIVE5-FIX6's play-restore-60 had both kinds at their limit (10
         // + 14 of 24) with 310 of 359 made pictures and 111 of 215 decoded ones outside the pool, each copied by the
         // processor (1.46 ms) on its pair's path. 48 there (budget() still keeps the reserve free); 24 elsewhere.
+        // UI6: 72: a film's queue holds half a second (session.h, FILM_ROOM_SECONDS): up to 16 sources and their made
+        // and restored pictures. The UI5A run had 1407 MB of direct memory free while films played with 48.
 #if V7_NATIVE
-        static constexpr int MAX_SLOTS = 48;
+        static constexpr int MAX_SLOTS = 72;
 #else
         static constexpr int MAX_SLOTS = 24;
 #endif

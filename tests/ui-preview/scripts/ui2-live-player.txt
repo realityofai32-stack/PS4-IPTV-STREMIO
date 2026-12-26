@@ -1,0 +1,36 @@
+# Live TV's player (xtream): opening, the band, channel list, groups, guide, zapping
+wait 6
+press r1 2
+wait 2.5
+press x
+wait 0.1
+shot first
+wait 0.4
+shot opening
+wait 3
+shot band
+press left
+wait 0.7
+shot channels
+press down 3
+wait 0.5
+press left
+wait 0.7
+shot groups
+press o
+press o
+wait 0.5
+press right
+wait 0.8
+shot guide
+press o
+wait 0.4
+press down
+wait 0.15
+shot zapping
+wait 4
+shot zapped
+press triangle
+wait 0.6
+shot info
+quit

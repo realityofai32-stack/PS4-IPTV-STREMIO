@@ -4,14 +4,14 @@
 // its position among the options), a switch for On/Off settings, or a short info text for actions. Rows are
 // separators on the background; the focused one gets the tinted surface and the accent edge. The column on
 // the right (no box) explains the focused setting and its current value. Up/Down move, Left/Right or X
-// change a value, X runs an action. Appearance shows the accent presets as a 3 x 3 palette: the D-pad moves
-// inside it, X applies a colour. Geometry: ui/layout.h (layout::settings).
+// change a value, X runs an action. Geometry: ui2/geometry.h.
 //
 // Language changes apply at once: the screens are rebuilt (App::applyLanguage) and Settings opens again.
 
 #include <algorithm>
 
 #include "common.h"
+#include "../ui2/ui2.h"
 #include "subtitle_preview.h"
 #include "../ui/option_input.h"
 #include "build_info.h"
@@ -33,6 +33,8 @@
 #include "../native/screen.h"
 #endif
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using screens::SettingsPage;
 
@@ -49,20 +51,10 @@ namespace {
 
 
     // three columns: categories | the category's settings | what the focused setting does
-    namespace L = layout::settings;
-
-    const float VALUE_RIGHT = 24;      // right padding of the value column
-    const float VALUE_W = 300;         // the starting width (rows share it by their texts: SettingRow::split)
-    const float SWITCH_W = 64;
-    const float SWITCH_H = 34;
-    const float SWATCH_R = 14;
-    const float CELL_GAP = 8;          // between palette cells
-
     enum class Kind {
         Choice,
         Toggle,
-        Action,
-        Palette     // a row of accent presets (Appearance): Left / Right pick one, X applies it
+        Action
     };
 
     struct SettingItem {
@@ -74,9 +66,8 @@ namespace {
         std::function<bool()> toggle;             // Toggle
         std::function<void(bool)> setToggle;
         std::function<std::string()> info;        // Action: short text in the value column
-        std::function<void()> run;                // Action, Swatch
+        std::function<void()> run;                // Action
         std::function<std::string()> describe;    // text for the description panel
-        std::vector<int> swatches;                // Palette: palette::ACCENTS indices, left to right
         bool subtitlePreview = false;             // NG16-FIX1: the description panel shows the subtitle preview
     };
 
@@ -147,166 +138,100 @@ namespace {
         return bytes == 0 ? tr("settings.empty") : dl::formatBytes(bytes);
     }
 
-    // one cell of the accent palette: swatch, name, a check mark on the colour in use
-    struct PaletteCell {
-        RectangleShape *bg;
-        CircleShape *swatch;
-        ui::Label *name;
-        ui::Label *check;
-    };
-
-    // one settings row (re-bound to different items while scrolling)
-    class SettingRow : public ui::RowFrame {
+    // V7's settings row: caption, then a switch or the value (a choice has a chevron)
+    class NewSettingRow : public ui::RowFrame {
     public:
-        SettingRow(float w, float h) : ui::RowFrame(w, h, 0) {
-            caption = ui::label(this, "", theme::BODY, layout::ROW_PAD + 4, ui::Label::centerOffset(theme::BODY, h));
-            value = ui::label(this, "", theme::LABEL + 2, 0, ui::Label::centerOffset(theme::LABEL + 2, h),
-                              ui::Weight::SemiBold);
-            value->setAlign(ui::Align::Right, w - VALUE_RIGHT);
-            value->setMaxWidth(VALUE_W);
-            for (int i = 0; i < 6; i++) {
-                auto *d = new CircleShape(4);
-                d->setPointCount(12);
-                d->setVisibility(Visibility::Hidden);
-                add(d);
-                dots.push_back(d);
-            }
-            float sx = w - VALUE_RIGHT - SWITCH_W;
-            track = ui::box(this, FloatRect(sx, (h - SWITCH_H) / 2, SWITCH_W, SWITCH_H), theme::surfaceElevated(),
-                            SWITCH_H / 2);
-            knob = new CircleShape(SWITCH_H / 2 - 5);
+        NewSettingRow(float w, float h) : ui::RowFrame(w, h) {
+            caption = ui::label(this, "", theme::BODY, 40, ui::Label::centerOffset(theme::BODY, h));
+            value = ui::label(this, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h));
+            chevron = new ui::Pictogram(ui::Pict::ChevronRight, 24, theme::textMuted());
+            chevron->setPosition(w - 44, (h - 24) / 2);
+            add(chevron);
+            track = ui::box(this, FloatRect(w - 24 - 64, (h - 34) / 2, 64, 34), theme::switchOff(), 17);
+            track->setCornersRadius(17);
+            track->setCornerPointCount(12);
+            knob = new CircleShape(13);
             knob->setPointCount(24);
             track->add(knob);
-            switchText = ui::label(this, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h),
-                                   ui::Weight::Regular, theme::textSecondary());
-            switchText->setAlign(ui::Align::Right, sx - 16);
-            // palette cells: three per row, each a third of the row
-            const float cw = std::floor((w - (L::PALETTE_COLUMNS - 1) * CELL_GAP) / L::PALETTE_COLUMNS);
-            for (int i = 0; i < L::PALETTE_COLUMNS; i++) {
-                PaletteCell c;
-                c.bg = ui::box(this, FloatRect((float) i * (cw + CELL_GAP), 6, cw, h - 12), theme::none(), theme::RADIUS);
-                c.swatch = new CircleShape(SWATCH_R);
-                c.swatch->setPointCount(24);
-                c.swatch->setPosition(20, (h - 12) / 2 - SWATCH_R);
-                c.swatch->setOutlineColor(theme::textStrong());
-                c.bg->add(c.swatch);
-                c.name = ui::label(c.bg, "", theme::LABEL + 2, 20 + 2 * SWATCH_R + 16,
-                                   ui::Label::centerOffset(theme::LABEL + 2, h - 12));
-                c.name->setMaxWidth(cw - (20 + 2 * SWATCH_R + 16) - 44);
-                c.check = ui::label(c.bg, "\xE2\x9C\x93", theme::BODY, 0, ui::Label::centerOffset(theme::BODY, h - 12),
-                                    ui::Weight::SemiBold, theme::accentText());
-                c.check->setAlign(ui::Align::Right, cw - 18);
-                cells.push_back(c);
-            }
         }
 
-        // column: the focused palette cell (Palette rows)
-        void bind(const SettingItem &item, bool focused, int column) {
-            float w = getSize().x;
-            float h = getSize().y;
-            bool isPalette = item.kind == Kind::Palette;
-            bool isToggle = item.kind == Kind::Toggle;
-            setDivider(!isPalette);
-            setState(focused && !isPalette);   // palette rows: the focused cell carries the focus
-            caption->setVisibility(isPalette ? Visibility::Hidden : Visibility::Visible);
-            caption->setMaxWidth(0);
+        void bind(const SettingItem &item, bool focused) {
+            const float w = getSize().x;
+            const bool toggle = item.kind == Kind::Toggle, choice = item.kind == Kind::Choice;
+            setState(focused);
             caption->setText(item.caption);
             caption->setColor(focused ? theme::textStrong() : theme::textPrimary());
-            track->setVisibility(isToggle ? Visibility::Visible : Visibility::Hidden);
-            switchText->setVisibility(isToggle ? Visibility::Visible : Visibility::Hidden);
-            value->setVisibility(isToggle || isPalette ? Visibility::Hidden : Visibility::Visible);
-            for (auto *d: dots) {
-                d->setVisibility(Visibility::Hidden);
+            caption->setWeight(focused ? ui::Weight::SemiBold : ui::Weight::Regular);
+            ui2::show(track, toggle);
+            ui2::show(chevron, choice && focused);
+            ui2::show(value, !toggle);
+            if (toggle) {
+                const bool on = item.toggle();
+                const double now = clockx::monotonic();
+                const bool same = item.caption == switchOf && ui::smoothScrolling();      // the row's own switch was pressed
+                switchOf = item.caption;
+                slide.go(on ? 34 : 4, now, ui2::FAST, same);
+                trackTint.go(on ? theme::accent() : theme::switchOff(), now, same);
+                knobTint.go(on ? theme::onAccent() : theme::switchKnobOff(), now, same);
+                placeSwitch(now);
+            } else {
+                switchOf.clear();
             }
-            for (size_t i = 0; i < cells.size(); i++) {
-                PaletteCell &c = cells[i];
-                bool shown = isPalette && i < item.swatches.size();
-                c.bg->setVisibility(shown ? Visibility::Visible : Visibility::Hidden);
-                if (!shown) {
-                    continue;
-                }
-                int preset = item.swatches[i];
-                bool current = preset == theme::accentIndex();
-                bool cellFocused = focused && (int) i == column;
-                c.bg->setFillColor(cellFocused ? theme::focus() : theme::none());
-                c.bg->setOutlineColor(theme::accent());
-                c.bg->setOutlineThickness(cellFocused ? theme::ROW_FOCUS_BORDER : 0);
-                // the preset's own colour, a white ring and a check mark on the one in use
-                c.swatch->setFillColor(theme::swatch(preset));
-                c.swatch->setOutlineThickness(current ? 3 : 0);
-                c.name->setText(tr(palette::ACCENTS[preset].nameKey));
-                c.name->setWeight(current ? ui::Weight::SemiBold : ui::Weight::Regular);
-                c.name->setColor(cellFocused ? theme::textStrong() : current ? theme::textPrimary() : theme::textSecondary());
-                c.check->setVisibility(current ? Visibility::Visible : Visibility::Hidden);
+            const float right = w - (choice && focused ? 52 : 24), room = right - 40 - 32;
+            std::string text;
+            if (choice) {
+                const int at = item.choice();
+                text = at >= 0 && at < (int) item.options.size() ? item.options[(size_t) at] : "";
+            } else if (item.kind == Kind::Action && item.info) {
+                text = item.info();
             }
-            if (isPalette) {
-                return;
-            }
-            if (isToggle) {
-                bool on = item.toggle();
-                track->setFillColor(on ? theme::accent() : theme::switchOff());
-                knob->setFillColor(on ? theme::onAccent() : theme::switchKnobOff());
-                float r = SWITCH_H / 2 - 5;
-                knob->setPosition(on ? SWITCH_W - 5 - 2 * r : 5, 5);
-                switchText->setText(tr(on ? "common.on" : "common.off"));
-                switchText->setColor(focused ? theme::textPrimary() : theme::textSecondary());
-                split(SWITCH_W + 16 + switchText->width());
-                return;
-            }
-            const unsigned vs = theme::LABEL + 2;
-            if (item.kind == Kind::Choice) {
-                int current = item.choice();
-                // position dots only for short choices (language lists are long)
-                int n = (int) item.options.size() <= (int) dots.size() ? (int) item.options.size() : 0;
-                value->setMaxWidth(0);
-                value->setText(item.options[(size_t) current]);
-                split(value->width());
-                value->setColor(focused ? theme::textStrong() : theme::textPrimary());
-                value->setPosition(0, ui::Label::centerOffset(vs, h) - (n > 0 ? 7 : 0));
-                // option position: small dots under the value, right-aligned with it
-                for (int i = 0; i < n; i++) {
-                    CircleShape *d = dots[(size_t) i];
-                    d->setPosition(w - VALUE_RIGHT - (float) (n - i) * 16 + 8, h - 18);
-                    d->setFillColor(i == current ? theme::accent() : theme::withAlpha(theme::textMuted(), 140));
-                    d->setVisibility(Visibility::Visible);
-                }
-                return;
-            }
+            caption->setMaxWidth(0);
             value->setMaxWidth(0);
-            value->setText(item.info ? item.info() : "");
-            split(value->width());
-            value->setColor(focused ? theme::textPrimary() : theme::textMuted());
-            value->setPosition(0, ui::Label::centerOffset(vs, h));
+            value->setText(text);
+            value->setWeight(focused ? ui::Weight::SemiBold : ui::Weight::Regular);
+            value->setColor(focused ? theme::textStrong() : theme::textSecondary());
+            // both whole when they fit; else the caption first, down to what leaves the value 180
+            const float cw = caption->width(), vw = value->width();
+            const float captionW = toggle ? w - 24 - 64 - 40 - 24
+                                   : cw + vw <= room ? cw + 1 : std::min(cw, room - std::min(vw, 180.0f));
+            caption->setMaxWidth(captionW);
+            value->setMaxWidth(cw + vw <= room ? vw + 1 : std::max(60.0f, room - captionW));
+            value->setPosition(std::round(right - value->width()), value->getPosition().y);
+        }
+
+        void onUpdate() override {
+            if (sliding) {
+                placeSwitch(clockx::monotonic());
+            }
+            RectangleShape::onUpdate();
         }
 
     private:
-        // NG16-FIX1: the caption and the value share the row by what they need (EN and TR alike): both in full when
-        // they fit; otherwise the caption keeps its full width up to what leaves the value MIN_VALUE_W
-        void split(float valueW) {
-            const float room = getSize().x - (layout::ROW_PAD + 4) - VALUE_RIGHT - 32;
-            const float cw = caption->width();
-            if (cw + valueW <= room) {
-                value->setMaxWidth(std::max(valueW, 1.0f) + 1);
-                return;
+        void placeSwitch(double now) {
+            track->setFillColor(trackTint.value(now));
+            knob->setFillColor(knobTint.value(now));
+            knob->setPosition(std::round(slide.value(now)), 4);
+            sliding = !slide.settled(now) || !trackTint.settled(now) || !knobTint.settled(now);
+            if (sliding) {
+                ui::keepMoving();
             }
-            const float MIN_VALUE_W = 180;
-            const float capW = std::min(cw, room - std::min(valueW, MIN_VALUE_W));
-            caption->setMaxWidth(capW);
-            value->setMaxWidth(room - capW);
         }
 
-        ui::Label *caption;
-        ui::Label *value;
-        std::vector<CircleShape *> dots;
+        std::string switchOf;
+        ui2::Glide slide;
+        ui2::Tint trackTint, knobTint;
+        bool sliding = false;
+
+        ui::Label *caption, *value;
+        ui::Pictogram *chevron;
         RectangleShape *track;
         CircleShape *knob;
-        ui::Label *switchText;
-        std::vector<PaletteCell> cells;
     };
 
     class SettingsScreen : public Screen, public ui::ListView::Adapter {
     public:
         int navSection() const override { return (int) screens::Section::Settings; }   // NEXT1-FIX1
+        bool atLeftEdge() const override { return focus == 0; }
         SettingsScreen(App &a, SettingsPage p) : Screen(a), categoriesAdapter(this) {
             ui::background(this);
             screens::header(this, tr("settings.title"), "", screens::Section::Settings);
@@ -322,32 +247,11 @@ namespace {
                     catIndex = CAT_APPEARANCE;
                     break;
             }
-            categoryList = new ui::ListView(FloatRect(layout::RAIL_X, L::SECTION_Y, layout::RAIL_W,
-                                                      layout::CONTENT_BOTTOM - L::SECTION_Y), L::CAT_ROW_H,
-                                            layout::RAIL_ROW_GAP, &categoriesAdapter);
-            add(categoryList);
-            // the open category as the heading of its settings
-            categoryTitle = ui::label(this, "", theme::HEADING - 2, L::LIST_X + layout::ROW_PAD + 4, L::SECTION_Y,
-                                      ui::Weight::SemiBold, theme::textPrimary());
-            list = new ui::ListView(FloatRect(L::LIST_X, L::LIST_Y, L::LIST_W, L::LIST_H), L::ROW_H, 0, this);
-            add(list);
-            // the description: plain text after a thin rule, no box
-            ui::box(this, FloatRect(L::DIVIDER_X, L::LIST_Y, 1, L::LIST_H), theme::dividerSoft(), 0);
-            panelTitle = ui::label(this, "", theme::LABEL + 2, L::PANEL_X, L::LIST_Y, ui::Weight::SemiBold);
-            panelTitle->setMaxWidth(L::PANEL_W);
-            panelTitle->setMaxLines(3);
-            panelText = ui::label(this, "", theme::LABEL, L::PANEL_X, 0, ui::Weight::Regular, theme::textSecondary());
-            panelText->setMaxWidth(L::PANEL_W);
-            panelText->setMaxLines(20);
-            subPreview = new screens::SubtitlePreview(L::PANEL_X, 0, L::PANEL_W, std::string(APP_DATA_DIR) + "mpv");
-            subPreview->setVisibility(Visibility::Hidden);
-            add(subPreview);
+            build();
             hints = screens::hintBar(this, {});
             categoryList->setSelected(catIndex);
             if (p == SettingsPage::Appearance) {
-                // back after an accent change: on the preset that was just applied
-                list->setSelected(theme::accentIndex() / L::PALETTE_COLUMNS);
-                paletteColumn = theme::accentIndex() % L::PALETTE_COLUMNS;
+                list->setSelected(0);
                 setFocus(1);
             } else {
                 list->setSelected(0);
@@ -397,11 +301,11 @@ namespace {
         int count() override { return (int) items().size(); }
 
         C2DObject *createRow(float w, float h) override {
-            return new SettingRow(w, h);
+            return new NewSettingRow(w, h);
         }
 
         void bindRow(C2DObject *obj, int index, bool, bool focused) override {
-            ((SettingRow *) obj)->bind(items()[(size_t) index], focused, paletteColumn);
+            static_cast<NewSettingRow *>(obj)->bind(items()[(size_t) index], focused);
         }
 
         void handleInput(const InputEvent &e) override {
@@ -412,29 +316,16 @@ namespace {
             SettingItem &item = items()[(size_t) list->selected()];
             switch (e.button) {
                 case PadButton::Up:
-                    list->moveSelection(-1);
-                    refreshPanel();
-                    return;
                 case PadButton::Down:
-                    list->moveSelection(1);
-                    refreshPanel();
+                    list->moveSelection(e.button == PadButton::Up ? -1 : 1);
+                    if (catIndex == CAT_APPEARANCE) {
+                        setFocus(1);        // the hints are the row's
+                    } else {
+                        refreshPanel();
+                    }
                     return;
                 case PadButton::Left:
                 case PadButton::Right:
-                    if (item.kind == Kind::Palette) {
-                        // inside the palette; Left on its first column goes back to the categories
-                        int col = paletteColumn + (e.button == PadButton::Right ? 1 : -1);
-                        if (col < 0) {
-                            if (!e.repeat) {
-                                setFocus(0);
-                            }
-                        } else if (col < (int) item.swatches.size()) {
-                            paletteColumn = col;
-                            list->reload();
-                            refreshPanel();
-                        }
-                        return;
-                    }
                     // the D-pad only navigates (ui/option_input.h): Left goes back to the categories, Right does nothing
                     if (ui::optionCommand(e, optionKind(item)) == ui::OptionCommand::Back) {
                         setFocus(0);
@@ -493,9 +384,9 @@ namespace {
 
             C2DObject *createRow(float w, float h) override {
                 Row r;
-                r.bg = new ui::RowFrame(w, h, -1);
-                r.name = ui::label(r.bg, "", theme::LABEL + 2, layout::ROW_PAD, ui::Label::centerOffset(theme::LABEL + 2, h));
-                r.name->setMaxWidth(w - layout::ROW_PAD - 14);
+                r.bg = new ui::RowFrame(w, h);
+                r.name = ui::label(r.bg, "", theme::BODY, 40, ui::Label::centerOffset(theme::BODY, h));
+                r.name->setMaxWidth(w - 40 - 10);
                 rows.push_back(r);
                 return r.bg;
             }
@@ -508,7 +399,7 @@ namespace {
                     }
                     r.name->setText(screen->cats[(size_t) index].name);
                     // the open category keeps its accent edge while its settings have focus
-                    r.bg->setState(focused, selected);
+                    r.bg->setState(focused);
                     r.name->setWeight(selected ? ui::Weight::SemiBold : ui::Weight::Regular);
                     r.name->setColor(focused ? theme::textStrong() : selected ? theme::textPrimary()
                                      : railFocused ? theme::textSecondary() : theme::textMuted());
@@ -568,6 +459,10 @@ namespace {
             }
             list->reload();
             categoryTitle->setText(cats[(size_t) catIndex].name);
+            if (hints != nullptr) {
+                setFocus(focus);      // the hints are the open category's
+                return;
+            }
             refreshPanel();
         }
 
@@ -580,12 +475,8 @@ namespace {
                 hints->setHints({{A::Confirm, tr("common.open")}, {A::Page, tr("live.category")},
                                  {A::Tabs, tr("nav.sections")}, {A::Back, tr("common.back")}});
             } else {
-                bool swatches = catIndex == CAT_APPEARANCE;
-                // the D-pad only navigates: Cross changes a value (Change is shown only for the palette's swatches)
-                screens::Hints h = {{A::Confirm, tr(swatches ? "settings.hint_apply" : "common.select")}};
-                if (swatches) {
-                    h.push_back({A::Change, tr("settings.hint_change")});
-                }
+                // the D-pad only navigates: Cross changes a value
+                screens::Hints h = {{A::Confirm, tr("common.select")}};
                 h.push_back({A::Page, tr("live.category")});
                 h.push_back({A::Tabs, tr("nav.sections")});
                 h.push_back({A::Back, tr("settings.hint_categories")});
@@ -594,6 +485,7 @@ namespace {
             refreshPanel();
         }
 
+        ui::Label *optionLines[ui2::settings::OPTIONS] = {};
         bool playbackRebuild = false;   // Auto-play or hardware decoding changed: Playback's and Video's rows are built again
 
         std::vector<SettingItem> &items() { return cats[(size_t) catIndex].items; }
@@ -656,14 +548,9 @@ namespace {
                     rebuildPlayback();   // `item` belongs to the old list: nothing of it is used after this
                     return;
                 }
-            } else if (activate && item.kind == Kind::Palette) {
-                if (paletteColumn < (int) item.swatches.size()) {
-                    applyAccent(item.swatches[(size_t) paletteColumn]);
-                }
-                return;   // the screens are rebuilt with the new accent: this screen is on its way out
             } else if (activate && item.run) {
                 item.run();
-                return;   // an action may have rebuilt the screens (accent): this screen may be on its way out
+                return;   // an action may have rebuilt the screens: this screen may be on its way out
             } else {
                 return;
             }
@@ -671,41 +558,66 @@ namespace {
             refreshPanel();
         }
 
-        // saves the preset and rebuilds every screen with it (this one included: nothing of it is used after)
-        void applyAccent(int preset) {
-            if (preset == theme::accentIndex()) {
-                return;
+        void build() {
+            namespace N = ui2::settings;
+            categoryList = new ui::ListView(FloatRect(ui2::header::X, N::Y, N::CATS_W, 11 * (N::CAT_ROW + N::CAT_GAP)), N::CAT_ROW, N::CAT_GAP, &categoriesAdapter);
+            add(categoryList);
+            categoryTitle = ui::label(this, "", theme::LABEL, 0, 0);     // unused: the list beside names it
+            ui2::show(categoryTitle, false);
+            list = new ui::ListView(FloatRect(N::X, N::Y, N::W, N::H), N::ROW, N::ROW_GAP, this);
+            add(list);
+            panelTitle = ui::label(this, "", theme::HEADING, N::INFO_X, N::INFO_Y, ui::Weight::SemiBold, theme::textStrong());
+            panelTitle->setMaxWidth(N::INFO_W);
+            panelTitle->setMaxLines(3);
+            panelText = ui::label(this, "", theme::LABEL, N::INFO_X, 0, ui::Weight::Regular, theme::textSecondary());
+            panelText->setMaxWidth(N::INFO_W);
+            panelText->setMaxLines(20);
+            for (ui::Label *&o: optionLines) {
+                o = ui::label(this, "", theme::LABEL, N::INFO_X, 0);
+                o->setMaxWidth(N::INFO_W);
             }
-            app.settings().get().accentColor = palette::ACCENTS[preset].key;
-            save();
-            App &a = app;
-            std::string name = tr(palette::ACCENTS[preset].nameKey);
-            a.applyAccent(true);   // back here, on Appearance, with the new accent
-            a.toast(tr("appearance.accent.applied", {name}), ToastKind::Success);
+            subPreview = new screens::SubtitlePreview(N::INFO_X, 0, N::INFO_W, std::string(APP_DATA_DIR) + "mpv");
+            subPreview->setVisibility(Visibility::Hidden);
+            add(subPreview);
+        }
+
+        // the focused setting: what it does, its choices (the one in use marked) or the subtitles' look
+        void refreshInfo() {
+            namespace N = ui2::settings;
+            const bool open = focus != 0;
+            const SettingItem &item = items()[(size_t) list->selected()];
+            panelTitle->setText(!open ? "" : item.caption);
+            panelText->setText(open && item.describe ? item.describe() : "");
+            float y = N::INFO_Y + panelTitle->height() + 20;
+            if (open && item.subtitlePreview) {
+                subPreview->setPosition(N::INFO_X, y);
+                subPreview->show(app.settings().get().subtitleStyle, tr("subtitle.preview_sample") + "\n" + tr("subtitle.preview_sample2"));
+                y += subPreview->getSize().y + 20;
+            }
+            ui2::show(subPreview, open && item.subtitlePreview);
+            panelText->setPosition(N::INFO_X, y);
+            panelText->setColor(item.subtitlePreview ? theme::textMuted() : theme::textSecondary());
+            y = std::max(N::INFO_Y + N::OPTIONS_Y, y + (panelText->getText().empty() ? 0 : panelText->height()) + 30);
+            const int n = open && item.kind == Kind::Choice && !item.subtitlePreview ? (int) item.options.size() : 0;
+            const int fit = std::min({n, N::OPTIONS, (int) ((layout::CONTENT_BOTTOM - y) / N::OPTION_H)});
+            const int now = n > 0 ? item.choice() : 0, first = std::max(0, std::min(now - 4, n - fit));
+            for (int i = 0; i < N::OPTIONS; i++) {
+                ui::Label *o = optionLines[i];
+                ui2::show(o, i < fit);
+                if (i < fit) {
+                    o->setText(item.options[(size_t) (first + i)]);
+                    o->setWeight(first + i == now ? ui::Weight::SemiBold : ui::Weight::Regular);
+                    o->setColor(first + i == now ? theme::textStrong() : theme::textMuted());
+                    o->setPosition(N::INFO_X, y + (float) i * N::OPTION_H);
+                }
+            }
         }
 
         void refreshPanel() {
             if (items().empty()) {
                 return;
             }
-            const SettingItem &item = focus == 0 ? items()[0] : items()[(size_t) list->selected()];
-            panelTitle->setText(focus == 0 ? cats[(size_t) catIndex].name : item.caption);
-            std::string text = focus == 0 && catIndex == CAT_APPEARANCE ? tr("settings.cat.appearance.desc")
-                               : item.describe ? item.describe() : "";
-            panelText->setText(text);
-            float textY = L::LIST_Y + panelTitle->height() + 14;
-            if (focus != 0 && item.subtitlePreview) {
-                // NG16-FIX1: the live preview under the setting's name, its description below
-                subPreview->setPosition(L::PANEL_X, textY + 4);
-                // NG26: drawn by libass as playback draws it; two lines, with the language's own letters
-                subPreview->show(app.settings().get().subtitleStyle,
-                                 tr("subtitle.preview_sample") + "\n" + tr("subtitle.preview_sample2"));
-                subPreview->setVisibility(Visibility::Visible);
-                textY += subPreview->getSize().y + 28;
-            } else {
-                subPreview->setVisibility(Visibility::Hidden);
-            }
-            panelText->setPosition(L::PANEL_X, textY);
+            refreshInfo();
         }
 
         void save() {
@@ -792,22 +704,13 @@ namespace {
         // ------------------------------------------------------------------ Appearance
         void buildAppearance(std::vector<SettingItem> &items) {
             Settings &s = app.settings().get();
-            (void) s;
-            // the presets as rows of three: V7 Blue Cyan Teal / Green Purple Magenta / Red Orange White
-            for (int i = 0; i < palette::ACCENT_COUNT; i += L::PALETTE_COLUMNS) {
-                SettingItem row;
-                row.kind = Kind::Palette;
-                row.caption = tr("appearance.accent");
-                for (int j = i; j < std::min(palette::ACCENT_COUNT, i + L::PALETTE_COLUMNS); j++) {
-                    row.swatches.push_back(j);
-                }
-                row.describe = [] {
-                    return tr("appearance.accent.desc") + "\n\n"
-                           + tr("appearance.accent.current", {tr(theme::accentPreset().nameKey),
-                                                               screens::keyName(A::Confirm)});
-                };
-                items.push_back(row);
-            }
+            SettingItem look;
+            look.kind = Kind::Action;
+            look.caption = tr("theme.row");
+            look.info = [] { return tr(theme::look().nameKey); };
+            look.run = [this] { app.push(screens::makeThemes(app)); };
+            look.describe = [] { return tr("theme.row.desc") + "\n\n" + tr(theme::look().nameKey) + ": " + tr(theme::look().descKey); };
+            items.push_back(look);
             SettingItem images;
             images.kind = Kind::Toggle;
             images.caption = tr("settings.images");
@@ -854,7 +757,9 @@ namespace {
                 app.applyEnhancement();
             };
             picture.describe = [&s] {
-                return tr(enhance::pictureDescKey(enhance::clampPicture(s.pictureRestoration))) + "\n\n" + tr("settings.picture.note");
+                return tr(enhance::pictureDescKey(enhance::clampPicture(s.pictureRestoration))) + "\n\n" + tr("settings.picture.note")
+                       + "\n\n" + tr("ui2.enhance.note_4k")
+                        ;
             };
             items.push_back(picture);
 
@@ -874,7 +779,9 @@ namespace {
                 double hz = enhance::Control::get().stats().screenHz;
                 return tr("settings.smooth.desc") + "\n\n"
                        + (hz > 0 ? tr("settings.smooth.screen", {diag::format("%.2f", hz)})
-                                 : tr("settings.smooth.screen_unknown"));
+                                 : tr("settings.smooth.screen_unknown"))
+                       + "\n\n" + tr("ui2.enhance.note_4k")
+                        ;
             };
             items.push_back(smooth);
             // NATIVE6: no "Motion smoothing for 4K" row: a source larger than 1080p always plays at its own rate,
@@ -965,8 +872,34 @@ namespace {
 
         // ------------------------------------------------------------------ Playback
         void buildPlayback(std::vector<SettingItem> &items) {
-            // NG15: buffering (the stability preset) is fixed: Balanced
+            // NG15: buffering (the stability preset) is fixed: Balanced (UI5: Maximum stability for films on a slow connection)
             Settings &s = app.settings().get();
+            SettingItem net;
+            net.kind = Kind::Choice;
+            net.caption = tr("settings.connection");
+            net.options = {tr("settings.connection.auto"), tr("settings.connection.fast"), tr("settings.connection.medium"),
+                           tr("settings.connection.slow")};
+            net.choice = [&s] { return (int) s.connection; };
+            net.setChoice = [this, &s](int i) {
+                s.connection = (connection::Choice) std::min(std::max(i, 0), connection::CHOICES - 1);
+                save();
+                app.applyConnection();
+            };
+            net.describe = [this, &s] {
+                static const char *const WHAT[] = {"settings.connection.auto_desc", "settings.connection.fast_desc",
+                                                   "settings.connection.medium_desc", "settings.connection.slow_desc"};
+                std::string text = tr(WHAT[(int) s.connection]);
+                // what the pictures really took, never a promise about the line
+                static const char *const SEEN[] = {"", "settings.connection.seen_slow", "settings.connection.seen_fair",
+                                                    "settings.connection.seen_good", "settings.connection.seen_fast"};
+                const int seen = (int) app.images().aheadState().speed();
+                if (seen > 0) {
+                    text += "\n\n" + tr("settings.connection.seen", {tr(SEEN[seen])});
+                }
+                return text;
+            };
+            items.push_back(net);
+
             SettingItem src;
             src.kind = Kind::Choice;
             src.caption = tr("settings.sources");
@@ -1490,6 +1423,15 @@ namespace {
             items.push_back(build);
 #endif
 
+#if defined(PS4IPTV_ENGINEERING)
+            SettingItem measure;
+            measure.caption = tr("ui2.measure.title");
+            measure.info = [] { return tr("settings.open"); };
+            measure.run = [this] { app.startInterfaceMeasurement(); };
+            measure.describe = [] { return tr("ui2.measure.desc"); };
+            items.push_back(measure);
+#endif
+
             // NATIVE6: Live stream format is in Video; no Reconnect on stall (always on), Show stream info (Triangle in
             // the player shows it) or Retry hardware decoding (the crash guard brings it back by itself)
             buildDiagnostics(items);
@@ -1618,7 +1560,6 @@ namespace {
         CategoriesAdapter categoriesAdapter;
         std::vector<Category> cats;
         int catIndex = 0;
-        int paletteColumn = 0;   // the focused cell of a palette row
         int focus = 0;
         ui::ListView *categoryList = nullptr;
         ui::ListView *list = nullptr;

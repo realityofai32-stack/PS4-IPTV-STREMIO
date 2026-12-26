@@ -1,0 +1,57 @@
+# (session.sh stremio, PREVIEW_MANY_STREAMS=1, PREVIEW_NO_ENHANCE=1, PREVIEW_VIDEO=<90 s or longer>): rel110-source-choice.txt with the
+# new picker: Play asks once, the stream picked plays and is remembered; Back on the first choice leaves the player
+wait 7
+press r1 2
+wait 6
+press right 1
+wait 1
+press x 1
+wait 5
+expect movie-detail
+shot 01-detail
+press x 1
+wait 7
+expect source-sheet
+shot 02-play-opens-the-sheet
+press o 1
+wait 2
+expect movie-detail
+shot 03-back-leaves-the-player
+press x 1
+wait 7
+expect source-sheet
+shot 04-top-stays-focused-as-add-ons-answer
+press x 1
+wait 8
+expect vod-player
+shot 05-picked-stream-plays
+press o 1
+wait 2
+expect movie-detail
+press x 1
+wait 8
+expect vod-player
+shot 06-play-again-continues-without-asking
+press o 1
+wait 2
+expect movie-detail
+press right 2
+wait 0.5
+press x 1
+wait 5
+expect source-sheet
+shot 07-last-used-is-focused
+press o 1
+wait 1
+press right 1
+wait 0.5
+press x 1
+wait 3
+where download
+shot 08-download
+press down 2
+wait 0.5
+press right 1
+wait 0.5
+shot 09-download-moved
+quit

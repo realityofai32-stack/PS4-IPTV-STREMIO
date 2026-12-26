@@ -100,6 +100,35 @@ static double unexplained(const Plane &o, const Plane &t, const Plane &a, const 
     }
     return 100.0 * (double) bad / (bc * br);
 }
+// UI5: visible tearing, in 1/1000 of the pixels: a sharp edge (EDGE or more to the next pixel) in the made picture where the
+// real one has nothing half as sharp within 4 pixels, and nor has either source at that place. Holes, specks and shredded
+// borders are such edges; softness, a cross-fade and an edge a little beside its place are not.
+static double torn(const Plane &o, const Plane &t, const Plane &a, const Plane &b) {
+    constexpr int EDGE = 28, R = 4;
+    const int w = o.width - 1, h = o.height - 1;
+    auto g = [](const Plane &p, int x, int y) {
+        const int v = p.row(y)[x];
+        return std::max(std::abs(v - p.row(y)[x + 1]), std::abs(v - p.row(y + 1)[x]));
+    };
+    // the sharpest edge of the real pictures within R (rows, then columns)
+    static std::vector<uint8_t> e, m;
+    e.resize((size_t) w * h); m.resize((size_t) w * h);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) e[(size_t) y * w + x] = (uint8_t) std::max({g(t, x, y), g(a, x, y), g(b, x, y)});
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int v = 0;
+        for (int i = std::max(0, x - R); i <= std::min(w - 1, x + R); i++) v = std::max(v, (int) e[(size_t) y * w + i]);
+        m[(size_t) y * w + x] = (uint8_t) v;
+    }
+    long n = 0;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const int d = g(o, x, y);
+        if (d < EDGE) continue;
+        int v = 0;
+        for (int j = std::max(0, y - R); j <= std::min(h - 1, y + R); j++) v = std::max(v, (int) m[(size_t) j * w + x]);
+        n += 2 * v < d;
+    }
+    return 1000.0 * (double) n / ((double) w * h);
+}
 static void pgm(const std::string &path, const Plane &p) {
     if (FILE *f = fopen(path.c_str(), "wb")) {
         fprintf(f, "P5 %d %d 255\n", p.width, p.height);
@@ -135,7 +164,10 @@ int main(int argc, char **argv) {
     FILE *other = em != nullptr && !plain ? fopen((std::string(em) + "/" + name + ".yuv").c_str(), "rb") : nullptr;
     if (em != nullptr && !plain && !other) { perror(em); return 1; }
     FILE *csv = out != "-" ? fopen((out + "/" + name + ".csv").c_str(), "w") : nullptr;
-    if (!readFrame(f, fr[0].image())) return 1;
+    // UI5: EVAL_SOURCE: the source pictures as the player decodes them (frames.yuv then only gives the real ones between)
+    FILE *sources = getenv("EVAL_SOURCE") ? fopen(getenv("EVAL_SOURCE"), "rb") : nullptr;
+    if (getenv("EVAL_SOURCE") && !sources) { perror(getenv("EVAL_SOURCE")); return 1; }
+    if (!readFrame(f, fr[0].image()) || (sources && !readFrame(sources, fr[0].image()))) return 1;
     pa.build(fr[0].image().p[0]);
     std::vector<double> ps;
     std::vector<int> error, last;
@@ -148,7 +180,7 @@ int main(int argc, char **argv) {
     while (pairs < maxPairs) {
         bool all = true;
         for (int k = 1; k <= step && all; k++) all = readFrame(f, fr[(size_t) k].image());
-        if (!all) break;
+        if (!all || (sources && !readFrame(sources, fr[(size_t) step].image()))) break;
         const Image &a = fr[0].image(), &b = fr[(size_t) step].image();
         pb.build(b.p[0]);
         double t0 = now();
@@ -196,9 +228,9 @@ int main(int argc, char **argv) {
             // unexplained blocks, and the same measures had the nearer source been shown (a repeat): offline gate study
             const Image &nearer = phase <= 0.5 ? a : b;
             const Blocks nb = blocks(nearer.p[0], t.p[0]);
-            if (csv) fprintf(csv, "%d,%d,%.2f,%.4f,%.2f,%.1f,%.2f,%.3f,%d,%.4f,%.2f,%.2f,%.2f,%.2f,%.1f\n", pairs, k, p, s, bl.broken, bl.area, g, d, pairRefused,
+            if (csv) fprintf(csv, "%d,%d,%.2f,%.4f,%.2f,%.1f,%.2f,%.3f,%d,%.4f,%.2f,%.2f,%.2f,%.2f,%.1f,%.3f\n", pairs, k, p, s, bl.broken, bl.area, g, d, pairRefused,
                              pairRefused ? 1.0 : m->uncertain(), m->residual(), unexplained(o.p[0], t.p[0], a.p[0], b.p[0]),
-                             psnr(nearer.p[0], t.p[0]), nb.broken, nb.area);
+                             psnr(nearer.p[0], t.p[0]), nb.broken, nb.area, torn(o.p[0], t.p[0], a.p[0], b.p[0]));
             if (const char *at = getenv("EVAL_AT"); at != nullptr && csv) {   // "pair.k,pair.k": these pictures as well
                 const std::string one = std::to_string(pairs) + "." + std::to_string(k);
                 if (("," + std::string(at) + ",").find("," + one + ",") != std::string::npos) pgm(out + "/" + name + "-" + one + ".pgm", o.p[0]);

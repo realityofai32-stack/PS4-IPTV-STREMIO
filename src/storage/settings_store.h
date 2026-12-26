@@ -12,6 +12,7 @@
 #include "../app/crash_guard.h"
 #include "../iptv/sorting.h"
 #include "../iptv/stream_quality.h"
+#include "../network/connection.h"
 #include "../player/display.h"
 #include "../player/stability.h"
 #include "../player/subtitle_style.h"
@@ -86,6 +87,9 @@ struct Settings {
     int nextCardSeconds = 45;
     bool showTechnicalInfo = false;   // NATIVE6: FIXED off (Triangle in the player shows the technical information)
     bool loadImages = true;
+    // Settings > Internet speed (network/connection.h). Files without it: Auto, V7 as it was before the choice; an older
+    // build ignores it
+    connection::Choice connection = connection::Choice::Auto;
     // lists and grids glide to their new position (off: they jump row by row, as before Checkpoint 3.2).
     // NATIVE6: FIXED on (the stable default since Checkpoint 3.2)
     bool smoothScrolling = true;
@@ -126,10 +130,31 @@ struct Settings {
     // application UI language: "en" (default for every installation) or "tr". Never derived from the account,
     // provider or region. Files written before format version 2 had no language choice: they get English.
     std::string language = "en";
-    // Settings > Appearance > Accent color: a palette::ACCENTS key. Files without it (written before V7 IPTV)
+    // the colour of V7's own theme (Settings > Appearance > Theme): a palette::ACCENTS key. Files without it (written before V7 IPTV)
     // and unknown values get the default, V7 White; nothing else in the file changes meaning. The defaults of earlier
     // designs (V7 Blue without "uiDesign", V7 Coral with uiDesign 1) become V7 White once.
     std::string accentColor = "white";
+    // Settings > Appearance > Theme: a palette::LOOKS key ("v7": V7's own). Files without it and unknown names get V7's
+    // own; a build from before the themes does not read it and keeps showing V7's own with accentColor
+    std::string theme = "v7";
+    // the accent is the theme's own (V7's own theme: V7 White), not accentColor, which stays as it was chosen. Files
+    // without it: true only where accentColor is V7 White, so a colour chosen before the themes stays in use
+    bool themeAccent = true;
+    // UI7: one choice a theme (ui/looks.h, Look::neutral): the accent counts for V7's own, black and the titles' light, the
+    // tone for the others; what an UI6 file has besides stays in it.
+    // UI6: each theme's own choice of colours, kept while another theme is in use: the colour of its surfaces and lights (a
+    // palette::TONES key) and its accent (a palette::ACCENTS key); "" = the theme's own. Of the theme in use only the
+    // colour is read here: its accent is accentColor / themeAccent, which older builds change too. Files without
+    // "themeColours", unknown themes and names: the themes' own colours; an older build ignores it
+    struct ThemeColours {
+        std::string tone, accent;
+    };
+    std::map<std::string, ThemeColours> themeColours;
+
+    std::string themeTone(const std::string &name) const {
+        const auto it = themeColours.find(name);
+        return it == themeColours.end() ? "" : it->second.tone;
+    }
     // Settings > Language > Keyboard layout of a physical USB / Bluetooth keyboard: "auto" (Turkish Q when the UI
     // is Turkish, else US), "us" or "tr". Files without it get "auto".
     std::string keyboardLayout = "auto";

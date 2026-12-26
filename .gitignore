@@ -82,6 +82,10 @@ Thumbs.db
 /subfont_mpv/
 /subfont_pkg/
 /HANDOFF.md
+# empty placeholder folders that sandboxed tools create in the project root
+/.agents/
+/.aws/
+/.codex/
 
 # the owner's console diagnostics and recordings handed over for analysis: private, never committed
 diagnostics-input/

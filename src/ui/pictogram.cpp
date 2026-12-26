@@ -4,6 +4,8 @@
 #include "icon_shapes.h"
 #include "text.h"
 #include "theme.h"
+#include "../ui2/smooth.h"
+#include "../ui2/ui2.h"
 
 using namespace c2d;
 
@@ -11,12 +13,20 @@ namespace ui {
 
     namespace {
         const float PI = 3.14159265f;
+        const float MARGIN = 2;   // round ends reach a little over the icon's box
     }
 
     Pictogram::Pictogram(Pict kind, float size, Color color, float s)
             : RectangleShape(FloatRect(0, 0, size, size)), what(kind), unit(size / 24.0f),
               stroke(s > 0 ? s : std::max(1.75f, std::round(size / 12.0f * 4) / 4)) {
         setFillColor(theme::none());
+        soft = kind != Pict::None && size >= 4;
+        const std::string inkKey = "pict " + std::to_string((int) kind) + " " + std::to_string((int) std::lround(size * 4))
+                                   + " " + std::to_string((int) std::lround(stroke * 4));
+        const int side = (int) std::ceil(size + 2 * MARGIN);
+        if (soft && !ui2::Ink::known(inkKey)) {
+            canvas = new ui2::raster::Canvas(side, side);
+        }
         switch (kind) {
             case Pict::None:
                 break;
@@ -82,6 +92,15 @@ namespace ui {
                 break;
             case Pict::Settings: {
                 std::vector<icons::Point> g = icons::gear(12, 12, 40);   // outer radius 9.4 of the 24 units
+                if (soft) {
+                    std::vector<Vector2f> teeth;
+                    for (const icons::Point &q: g) {
+                        teeth.push_back(at(q.x, q.y));
+                    }
+                    polyline(teeth, true);
+                    ring(12, 12, 3.2f);
+                    break;
+                }
                 auto *gear = new ConvexShape(g.size());
                 for (size_t i = 0; i < g.size(); i++) {
                     gear->setPoint(i, at(g[i].x, g[i].y));
@@ -160,6 +179,14 @@ namespace ui {
                 line(12, 11, 12, 17);
                 line(12, 7.4f, 12, 7.6f);
                 break;
+#include "../ui2/pictograms.inc"
+        }
+        if (soft) {
+            ink = new ui2::Ink(inkKey, side, side, [this](ui2::raster::Canvas &c) { if (canvas != nullptr) c = *canvas; }, color);
+            ink->setPosition(-MARGIN, -MARGIN);
+            add(ink);
+            delete canvas;
+            canvas = nullptr;
         }
         setColor(color);
     }
@@ -167,6 +194,23 @@ namespace ui {
     void Pictogram::line(float x0, float y0, float x1, float y1) {
         const Vector2f a = at(x0, y0);
         const Vector2f b = at(x1, y1);
+        if (soft) {
+            covers(a.x, stroke / 2);
+            covers(b.x, stroke / 2);
+            if (canvas != nullptr) {
+                const float size = 24 * unit;
+                ui2::raster::Point p = {a.x, a.y}, q = {b.x, b.y};
+                float w = stroke;
+                if (std::fabs(a.x - b.x) < 0.01f || std::fabs(a.y - b.y) < 0.01f) {
+                    // upright: a whole number of pixels wide and between them, the same on both sides of the middle
+                    w = std::max(2.0f, std::round(stroke));
+                    p = {ui2::raster::crisp(a.x, size, w), ui2::raster::crisp(a.y, size, w)};
+                    q = {ui2::raster::crisp(b.x, size, w), ui2::raster::crisp(b.y, size, w)};
+                }
+                canvas->stroke({p.x + MARGIN, p.y + MARGIN}, {q.x + MARGIN, q.y + MARGIN}, w);
+            }
+            return;
+        }
         const float dx = b.x - a.x;
         const float dy = b.y - a.y;
         if (std::fabs(dx) < 0.01f || std::fabs(dy) < 0.01f) {
@@ -221,6 +265,14 @@ namespace ui {
     void Pictogram::arc(float cx, float cy, float r, float fromDeg, float toDeg, int segments) {
         // one seamless band: quads between the inner and the outer radius share their edges (no joints to blob),
         // round caps at both ends
+        if (soft) {
+            covers(cx * unit, r * unit + stroke / 2);
+            if (canvas != nullptr) {
+                const Vector2f middle = at(cx, cy);
+                canvas->arc({middle.x + MARGIN, middle.y + MARGIN}, r * unit, fromDeg, toDeg, stroke);
+            }
+            return;
+        }
         const float ro = r * unit + stroke / 2;
         const float ri = r * unit - stroke / 2;
         const Vector2f c = at(cx, cy);
@@ -245,6 +297,19 @@ namespace ui {
     }
 
     void Pictogram::filled(const std::vector<Vector2f> &p) {
+        if (soft) {
+            for (const Vector2f &v: p) {
+                covers(v.x, 0);
+            }
+            if (canvas != nullptr) {
+                std::vector<ui2::raster::Point> q;
+                for (const Vector2f &v: p) {
+                    q.push_back({v.x + MARGIN, v.y + MARGIN});
+                }
+                canvas->fill(q, 24 * unit / 40);   // corners a little rounded, as the strokes' ends
+            }
+            return;
+        }
         auto *s = new ConvexShape(p.size());
         for (size_t i = 0; i < p.size(); i++) {
             s->setPoint(i, p[i]);
@@ -254,6 +319,13 @@ namespace ui {
     }
 
     void Pictogram::ring(float cx, float cy, float r) {
+        if (soft) {
+            covers(cx * unit, r * unit + stroke / 2);
+            if (canvas != nullptr) {
+                canvas->ring({cx * unit + MARGIN, cy * unit + MARGIN}, r * unit, stroke);
+            }
+            return;
+        }
         const float rad = r * unit - stroke / 2;
         auto *c = new CircleShape(rad);
         c->setPointCount(std::max(16, (int) std::round(rad * 1.6f)));
@@ -283,6 +355,9 @@ namespace ui {
         for (Shape *s: outlines) {
             s->setFillColor(theme::none());
             s->setOutlineColor(color);
+        }
+        if (ink != nullptr) {
+            ink->setFillColor(color);
         }
         for (C2DObject *t: texts) {
             static_cast<Label *>(t)->setColor(color);

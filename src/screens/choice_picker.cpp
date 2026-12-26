@@ -13,15 +13,11 @@
 #include "common.h"
 #include "../ui/choice_model.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 
 namespace {
-
-    const float CARD_W = 640;
-    const float ROW_H = 72;
-    const float PAD = 32;
-    const float TITLE_H = 64;
-    const int MAX_ROWS = 7;
 
     class ChoicePickerScreen : public Screen, public ui::ListView::Adapter {
     public:
@@ -29,40 +25,40 @@ namespace {
                            std::function<void(int)> choice)
                 : Screen(a, true), options(std::move(opts)), model((int) options.size(), current),
                   onChoice(std::move(choice)) {
-            const int visible = std::max(1, std::min(MAX_ROWS, (int) options.size()));
-            const float listH = (float) visible * ROW_H;
-            const float h = PAD + TITLE_H + listH + 20 + layout::HINTS_H + PAD - 8;
-            const float x = std::round((theme::SCREEN_W - CARD_W) / 2);
-            const float y = std::round((theme::SCREEN_H - h) / 2);
-            card = ui::box(this, FloatRect(x, y, CARD_W, h), theme::panel(), theme::RADIUS_LARGE);
-            card->setOutlineColor(theme::divider());
-            card->setOutlineThickness(1);
-            auto *t = ui::label(card, title, theme::HEADING, PAD, PAD, ui::Weight::SemiBold);
-            t->setMaxWidth(CARD_W - 2 * PAD);
-            const float listW = CARD_W - 2 * PAD + 8;
-            list = new ui::ListView(FloatRect(PAD - 8, PAD + TITLE_H, listW, listH), ROW_H, 0, this);
+            // at the right, as the options menus
+            namespace M = ui2::modal;
+            card = ui::box(this, FloatRect(M::MENU_X, 0, theme::SCREEN_W - M::MENU_X, theme::SCREEN_H), theme::surface(), 0);
+            auto *head = ui::label(card, title, theme::HEADING, M::MENU_TEXT_X, 58, ui::Weight::SemiBold, theme::textStrong());
+            head->setMaxWidth(M::MENU_W - 48);
+            head->setMaxLines(2);
+            list = new ui::ListView(FloatRect(24, M::MENU_LIST_Y, M::MENU_W + ui::ScrollBar::WIDTH + ui::ScrollBar::GAP, 9 * 84 - 6), 78, 6, this);
             card->add(list);
-            auto *hints = new ui::HintBar();
-            hints->setOwner(this);
-            hints->setSize(CARD_W - 2 * PAD, layout::HINTS_H);
-            hints->setPosition(PAD, PAD + TITLE_H + listH + 20);
-            hints->setHints({{A::Confirm, tr("common.select")}, {A::Back, tr("common.cancel")}});
-            card->add(hints);
+            auto *bar = new ui::HintBar();
+            bar->setOwner(this);
+            bar->setSize(M::MENU_W, layout::HINTS_H);
+            bar->setPosition(M::MENU_TEXT_X, ui2::hints::Y);
+            bar->setHints({{A::Confirm, tr("common.select")}, {A::Back, tr("common.cancel")}});
+            card->add(bar);
             list->setFocused(true);
             list->setSelected(model.selected());
         }
 
         const char *name() const override { return "choice-picker"; }
 
+        Arrival arrival() const override { return Arrival::Panel; }      // at the right edge
+
         int count() override { return (int) options.size(); }
 
         C2DObject *createRow(float w, float h) override {
             Row r;
-            r.bg = new ui::RowFrame(w, h, -1);
+            r.bg = new ui::RowFrame(w, h);
             r.check = ui::label(r.bg, "", theme::BODY, 20, ui::Label::centerOffset(theme::BODY, h), ui::Weight::SemiBold,
                                 theme::accentText());
             r.name = ui::label(r.bg, "", theme::BODY, 60, ui::Label::centerOffset(theme::BODY, h));
             r.name->setMaxWidth(w - 60 - 24);
+            r.check->setPosition(w - 50, r.check->getPosition().y);
+            r.name->setPosition(ui2::ROW_TEXT_X, r.name->getPosition().y);
+            r.name->setMaxWidth(w - 44 - 70);
             rows.push_back(r);
             return r.bg;
         }

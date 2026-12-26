@@ -717,6 +717,71 @@ TEST(enhance_interpolation_follows_a_pattern_that_moves_on_its_own) {
     }
 }
 
+// UI3: louvres in a window under film grain, moved by a part of a pixel: one repetition away matches as well or (between
+// two half pixels) better, and noise decided block by block. They were drawn in pieces (13 pixels: error 59 in the worst area).
+TEST(enhance_interpolation_keeps_shutters_whole) {
+    struct Case {
+        double repeat, moveX, moveY;
+        bool upright;
+    };
+    for (const Case &c: {Case{34, 6.3, 1.7, true}, {27, 1.3, 2.7, false}, {13, -2.2, -3.1, false}, {26, 0, 0, false}}) {
+        Buffer a, b, truth, out;
+        for (Buffer *u: {&a, &b, &truth, &out}) {
+            CHECK(u->resize(1280, 720));
+        }
+        uint32_t seed = 11;
+        auto paint = [&](const Image &to, double f, int grain) {
+            for (int k = 0; k < 3; k++) {
+                const Plane &p = to.p[k];
+                for (int y = 0; y < p.height; y++) {
+                    for (int x = 0; x < p.width; x++) {
+                        double v = 128;
+                        if (k == 0) {
+                            const double px = x - c.moveX * f, py = y - c.moveY * f;
+                            v = 90 + 40 * smoothNoise(px, py, 40);
+                            if (px > 200 && px < 1080 && py > 90 && py < 630) {
+                                double t = 0;   // four samples a pixel across the lamellas
+                                for (int i = 0; i < 4; i++) {
+                                    const double u = ((c.upright ? px : py) + i / 4.0) / c.repeat, part = u - std::floor(u);
+                                    t += part < 0.74 ? 130 + 50 * part : 50;
+                                }
+                                v = t / 4;
+                            }
+                            seed = seed * 1664525u + 1013904223u;
+                            v += grain * ((int) (seed >> 24) - 128) / 128.0;
+                        }
+                        p.row(y)[x] = (uint8_t) std::lround(std::min(255.0, std::max(0.0, v)));
+                    }
+                }
+            }
+        };
+        paint(a.image(), 0, 6);
+        paint(b.image(), 1, 6);
+        paint(truth.image(), 0.5, 0);
+        for (Quality q: {Quality::High}) {
+            Pair pair;
+            CHECK(pair.resize(1280, 720) && pair.analyse(a.image(), b.image(), q)
+                  && pair.motion.render(a.image(), b.image(), 0.5, out.image()));
+            double worst = 0;
+            for (int y = 112; y + 32 <= 610; y += 32) {
+                for (int x = 224; x + 32 <= 1056; x += 32) {
+                    double error = 0;
+                    for (int j = 0; j < 32; j++) {
+                        for (int i = 0; i < 32; i++) {
+                            error += std::abs((int) out.image().p[0].row(y + j)[x + i] - (int) truth.image().p[0].row(y + j)[x + i]);
+                        }
+                    }
+                    worst = std::max(worst, error / 1024);
+                }
+            }
+            CHECK(worst < 7.5);
+            if (worst >= 7.5 || getenv("V7_SHOW")) {
+                fprintf(stderr, "  louvres %.0f, moved %.1f, %.1f: worst area %.2f\n", c.repeat, c.moveX, c.moveY, worst);
+            }
+        }
+    }
+}
+
 TEST(enhance_interpolation_keeps_the_movement_of_a_faint_area) {
     // An area of faint detail moves by 40 pixels in a still picture. Its blocks also match the still movement (there is
     // little to compare), but it is wrong.
@@ -852,6 +917,73 @@ TEST(enhance_interpolation_keeps_still_overlays) {
                 }
             }
             CHECK((double) sum / n < 2.0);
+        }
+    }
+}
+
+// UI4: while another processor draws, the pair's next picture is begun (PaintJob::ahead), all of it or a part, and the
+// pictures are exactly those made one after the other
+TEST(enhance_interpolation_works_ahead) {
+    struct Ahead : PictureMaker {
+        int parts = 0, stepped = 0, offered = 0;
+
+        Made paint(const PaintJob &job, const Stop *, int &) override {
+            offered += job.ahead != nullptr;
+            for (int i = 0; i < parts && job.ahead != nullptr && job.ahead->more(); i++) {
+                job.ahead->step();
+                stepped++;
+            }
+            return Made::No;   // the processor draws it: its pixels are compared
+        }
+    };
+    const double phases[] = {0.2, 0.6, 0.85, std::nan("")};
+    Buffer a, b;
+    CHECK(a.resize(640, 360) && b.resize(640, 360));
+    paint(a.image(), 0, 0);
+    paint(b.image(), 13, 4);
+    disc(a.image(), 200, 140, 9, 235);
+    disc(b.image(), 244, 152, 9, 235);
+    for (const bool live: {false, true}) {
+        Effort effort = effortOf(Quality::High);
+        effort.select = false;
+        effort.broadcast = live;
+        auto analysed = [&](Pair &pair) {
+            return pair.resize(640, 360) && (pair.small[0].build(a.image().p[0]), pair.small[1].build(b.image().p[0]), true)
+                   && pair.motion.analyse(a.image(), pair.small[0], b.image(), pair.small[1], effort);
+        };
+        Pair plain;
+        CHECK(analysed(plain));
+        Buffer expected[3];
+        for (int i = 0; i < 3; i++) {
+            CHECK(expected[i].resize(640, 360)
+                  && plain.motion.render(a.image(), b.image(), phases[i], expected[i].image()));
+        }
+        CHECK(plain.motion.aheadSeconds() == 0);
+        for (const int parts: {0, 1, 11, 40, 100000}) {
+            Pair pair;
+            Ahead maker;
+            maker.parts = parts;
+            CHECK(analysed(pair));
+            for (int i = 0; i < 3; i++) {
+                Buffer out;
+                CHECK(out.resize(640, 360)
+                      && pair.motion.render(a.image(), b.image(), phases[i], out.image(), nullptr, &maker, phases[i + 1]));
+                for (int k = 0; k < 3; k++) {
+                    const Plane &p = out.image().p[k], &q = expected[i].image().p[k];
+                    for (int y = 0; y < p.height; y++) CHECK(memcmp(p.row(y), q.row(y), (size_t) p.width) == 0);
+                }
+            }
+            CHECK(maker.offered == 2 && (parts == 0 || maker.stepped > 0));   // none after the pair's last picture
+            // what was begun is not taken for another phase, nor for another pair of pictures
+            Buffer out;
+            maker.parts = 60;
+            CHECK(out.resize(640, 360)
+                  && pair.motion.render(a.image(), b.image(), 0.2, out.image(), nullptr, &maker, 0.3)
+                  && pair.motion.render(a.image(), b.image(), 0.85, out.image()));
+            for (int y = 0; y < 360; y++) CHECK(memcmp(out.image().p[0].row(y), expected[2].image().p[0].row(y), 640) == 0);
+            // a stop ends it
+            Stop stop{true};
+            CHECK(!pair.motion.render(a.image(), b.image(), 0.6, out.image(), &stop, &maker));
         }
     }
 }
@@ -1928,13 +2060,49 @@ TEST(enhance_large_source_never_restored_native6) {
 
 // NATIVE6: a restored film's lookahead is four groups deeper than the pool's threads (restore-60's misses were inputs
 // held back by the room: NATIVE5-FIX6's console), smoothing alone two; Validation's A/B gives back NATIVE5-FIX5's
+// UI6: once the source's rate is known the room is half a second (UI5A's console: pairs up to 406 ms, 7 groups 292 ms)
 TEST(enhance_film_room_native6) {
     CHECK(!fix5Lookahead());
-    CHECK(filmRoom(5, true) == 9 && filmRoom(5, false) == 7 && filmRoom(1, true) == 5);
+    CHECK(filmRoom(5, true, 0) == 9 && filmRoom(5, false, 0) == 7 && filmRoom(1, true, 0) == 5);
+    CHECK(filmRoom(5, false, 24000.0 / 1001) == 13 && filmRoom(5, true, 24) == 13 && filmRoom(5, false, 25) == 14);
+    CHECK(filmRoom(5, false, 30) == 16 && filmRoom(5, false, 60) == FILM_ROOM_MOST);
+    CHECK((filmRoom(5, false, 24000.0 / 1001) - 1) / 23.976 > 0.45);   // longer than the longest pair measured
+    CHECK(filmRoom(5, false, 5) == 7 && filmRoom(5, true, 5) == 9);    // never less than before
     setFix5Lookahead(true);
-    CHECK(filmRoom(5, true) == 7 && filmRoom(5, false) == 7);
+    CHECK(filmRoom(5, true, 24) == 7 && filmRoom(5, false, 24) == 7);
     setFix5Lookahead(false);
-    CHECK(filmRoom(5, true) == 9);
+    CHECK(filmRoom(5, true, 0) == 9);
+}
+
+// UI6: where NATIVE4's own pairs already take most of the time there is (ng17-neon 2.9 periods, play-restore-60 3.7 on
+// UI5A's console run), Selection is not tried; film scenes (1.6-1.9) as before; one long pair changes nothing
+TEST(enhance_select_gate_leaves_a_busy_source_alone) {
+    using S = SelectGate::State;
+    using W = SelectGate::Why;
+    const double period = 1.0 / 24, rate = 1920.0 * 1080 * 24;
+    auto run = [&](SelectGate &g, double &t, int pairs, double wholePeriods) {
+        int selection = 0;
+        for (int i = 0; i < pairs; i++, t += period) {
+            const bool sel = g.choose(t, 11 * period, period);
+            selection += sel;
+            g.done(t, sel ? 0.15 : 0.05, 11 * period, period, sel, false);
+            if (!sel) g.wholePair(wholePeriods * period, period);
+        }
+        return selection;
+    };
+    double t = 0;
+    SelectGate busy;
+    busy.restart(t, {rate, true, false});
+    CHECK(run(busy, t, 24 * 60, 3.7) == 0 && busy.current() == S::Held && busy.reason() == W::Busy);
+    CHECK(run(busy, t, 24 * 10, 1.6) > 0 && busy.selecting());   // the load ended: tried then
+    SelectGate film;
+    film.restart(t, {rate, false, false});
+    CHECK(run(film, t, 24 * 10, 1.9) > 24 * 6 && film.selecting());
+    SelectGate one;
+    one.restart(t, {rate, false, false});
+    run(one, t, 30, 1.6);
+    one.wholePair(6 * period, period);   // 367 ms, once
+    CHECK(run(one, t, 24 * 5, 1.6) > 24 * 2 && one.selecting());
 }
 
 namespace {
@@ -1953,39 +2121,55 @@ namespace {
     }
 }
 
-// NATIVE5-FIX4: the film gate. NATIVE4's engine in the grace after the first picture; Selection only for a source it
-// keeps up with (800p25 at most, no restoration, not larger than 1080p) and a queue with room; early back to NATIVE4
-// on too little slack; back to Selection once; a second step back keeps NATIVE4 for the video. No probes.
+// NATIVE5-FIX4: the film gate. NATIVE4's engine in the grace after the first picture, then Selection where the queue has
+// room; early back to NATIVE4 on too little slack. No probes. UI5: up to 1080p30, with restoration up to 1080p25; back again after a hold that grows while it keeps giving way.
+// UI9: a deep queue is DEEP periods in these tests, as the film queue is since UI7 (half a second: session.cpp's
+// filmRoom); it was 6, NATIVE5's queue, with too little left beside DEMOTE_SLACK and Selection's time
+constexpr double DEEP = 11;
+
 TEST(enhance_select_gate_admits_by_prior_and_queue) {
     using S = SelectGate::State;
     using W = SelectGate::Why;
-    const double rate800p24 = 1920.0 * 800 * 24, rate1080p30 = 1920.0 * 1080 * 30;
+    const double rate800p24 = 1920.0 * 800 * 24, rate1080p30 = 1920.0 * 1080 * 30, rate1080p24 = 1920.0 * 1080 * 24;
     double t = 0;
     {   // 800p24, a deep queue: Selection after the grace
         SelectGate g;
         g.restart(t, {rate800p24, false, false});
-        CHECK(gateRun(g, t, 24, 6, 0.030, 0.012) == 0 && g.current() == S::Grace);   // 1 s: all NATIVE4
-        gateRun(g, t, 60, 6, 0.030, 0.012);
+        CHECK(gateRun(g, t, 24, DEEP, 0.030, 0.012) == 0 && g.current() == S::Grace);   // 1 s: all NATIVE4
+        gateRun(g, t, 60, DEEP, 0.030, 0.012);
         CHECK(g.current() == S::Selection && g.reason() == W::Admitted && g.admissions() == 1);
-        CHECK(gateRun(g, t, 240, 6, 0.030, 0.012) == 240 && g.demotions() == 0);
+        CHECK(gateRun(g, t, 240, DEEP, 0.030, 0.012) == 240 && g.demotions() == 0);
     }
-    {   // 1080p30 (FIX3's play-motion-real): never admitted, whatever the queue
+    {   // UI5: 1080p30 where the queue has room; more pixels a second never
         SelectGate g;
         g.restart(t, {rate1080p30, false, false});
-        CHECK(gateRun(g, t, 400, 6, 0.044, 0.012) == 0 && g.current() == S::Native4 && g.reason() == W::PixelRate);
+        CHECK(gateRun(g, t, 400, DEEP, 0.044, 0.012) > 300 && g.selecting() && g.reason() == W::Admitted);
+        SelectGate k;
+        k.restart(t, {1920.0 * 1080 * 50, false, false});
+        CHECK(gateRun(k, t, 400, DEEP, 0.044, 0.012) == 0 && k.current() == S::Native4 && k.reason() == W::PixelRate);
     }
-    {   // restoration on (play-motion-real-all, play-film-all, play-restore-60), and a 4K source: never
+    {   // UI5: with restoration (play-film-all, play-restore-60) at 1080p24 with a deep queue, not at 1080p30; a 4K
+        // source: never
         SelectGate g;
-        g.restart(t, {rate800p24, true, false});
-        CHECK(gateRun(g, t, 400, 6, 0.030, 0.012) == 0 && g.reason() == W::Restoration);
+        g.restart(t, {rate1080p24, true, false});
+        CHECK(gateRun(g, t, 400, DEEP, 0.030, 0.012) > 300 && g.selecting());
+        SelectGate m;
+        m.restart(t, {rate1080p24, true, false});
+        CHECK(gateRun(m, t, 200, 2.0, 0.030, 0.012) == 0 && m.current() == S::Grace);   // no room
+        SelectGate n;
+        n.restart(t, {rate1080p30, true, false});
+        CHECK(gateRun(n, t, 400, DEEP, 0.030, 0.012) == 0 && n.current() == S::Native4 && n.reason() == W::Restoration);
         SelectGate k;
         k.restart(t, {rate800p24, false, true});
-        CHECK(gateRun(k, t, 400, 6, 0.030, 0.012) == 0 && k.reason() == W::Large);
+        CHECK(gateRun(k, t, 400, DEEP, 0.030, 0.012) == 0 && k.reason() == W::Large);
     }
-    {   // a shallow queue in the grace: not admitted
+    {   // a shallow queue in the grace: not admitted; UI5: admitted once it has had room for a while
         SelectGate g;
         g.restart(t, {rate800p24, false, false});
-        CHECK(gateRun(g, t, 400, 1.2, 0.030, 0.012) == 0 && g.reason() == W::Queue);
+        CHECK(gateRun(g, t, 400, 1.2, 0.030, 0.012) == 0 && g.reason() == W::Queue && g.current() == S::Held);
+        CHECK(gateRun(g, t, 40, DEEP, 0.030, 0.012) == 0);
+        gateRun(g, t, 20, DEEP, 0.030, 0.012);
+        CHECK(g.selecting() && g.reason() == W::Promoted);
     }
     {   // a slow start (fewer than GRACE_PAIRS measured): still NATIVE4, still in its grace
         SelectGate g;
@@ -1999,52 +2183,110 @@ TEST(enhance_select_gate_admits_by_prior_and_queue) {
         g.restart(t, {rate800p24, false, false});
         gateRun(g, t, 80, 0.8, 0.030, 0.012);   // 3.3 s with little room
         CHECK(g.current() == S::Grace);
-        gateRun(g, t, 7, 6, 0.030, 0.012);
+        gateRun(g, t, 7, DEEP, 0.030, 0.012);
         CHECK(g.current() == S::Grace);
-        gateRun(g, t, 2, 6, 0.030, 0.012);
+        gateRun(g, t, 2, DEEP, 0.030, 0.012);
         CHECK(g.selecting() && g.reason() == W::Admitted);
     }
 }
 
-TEST(enhance_select_gate_demotes_early_and_does_not_swing) {
+TEST(enhance_select_gate_demotes_early_and_holds_longer_each_time) {
     using S = SelectGate::State;
     using W = SelectGate::Why;
     const double period = 1.0 / 24, rate = 1920.0 * 800 * 24;
     double t = 0;
     SelectGate g;
     g.restart(t, {rate, false, false});
-    gateRun(g, t, 100, 6, 0.030, 0.012);
+    gateRun(g, t, 100, DEEP, 0.030, 0.012);
     CHECK(g.selecting());
     // Selection's time grows (a heavy scene) until a pair finishes with less than DEMOTE_SLACK periods to spare:
     // NATIVE4 at once, before any picture is late
-    g.done(t, 6 * period - 0.2 * period, 6 * period, period, true, false);
+    g.done(t, DEEP * period - 0.4 * period, DEEP * period, period, true, false);
     CHECK(g.current() == S::Held && g.reason() == W::Slack && g.demotions() == 1);
-    // held: NATIVE4's pairs with a deep queue for HOLD s: Selection once more
-    CHECK(gateRun(g, t, (int) (SelectGate::HOLD * 24) - 5, 6, 0.030, 0.012) == 0);
-    gateRun(g, t, 60, 6, 0.030, 0.012);
+    // held: NATIVE4's pairs with a deep queue for HOLD_FIRST s: Selection once more
+    CHECK(gateRun(g, t, (int) (SelectGate::HOLD_FIRST * 24) - 5, DEEP, 0.030, 0.012) == 0);
+    gateRun(g, t, 60, DEEP, 0.030, 0.012);
     CHECK(g.selecting() && g.reason() == W::Promoted && g.admissions() == 2);
-    // the queue runs short (two pairs in a row with less lead than Selection's time and half a period): NATIVE4 for
-    // the rest of the video
-    g.choose(t, 0.031, period);
+    // the queue runs short (UI9: the first pair with less lead than Selection's time and DEMOTE_MARGIN periods; two in a
+    // row and half a period were too late): NATIVE4 for that pair already, and UI5 for twice as long as the first time
+    CHECK(g.choose(t, 0.031 + (SelectGate::DEMOTE_MARGIN + 0.5) * period, period));
+    CHECK(!g.choose(t + period, 0.031 + (SelectGate::DEMOTE_MARGIN - 0.5) * period, period));
+    CHECK(g.current() == S::Held && g.reason() == W::Lead && g.demotions() == 2);
+    CHECK(gateRun(g, t, (int) (2 * SelectGate::HOLD_FIRST * 24) - 5, DEEP, 0.030, 0.012) == 0);
+    gateRun(g, t, 60, DEEP, 0.030, 0.012);
+    CHECK(g.selecting() && g.admissions() == 3);
+    // it runs well for a minute: a moment's load after that costs the first hold again
+    CHECK(gateRun(g, t, (int) (SelectGate::SETTLED * 24) + 24, DEEP, 0.030, 0.012) == (int) (SelectGate::SETTLED * 24) + 24);
+    g.done(t, DEEP * period - 0.4 * period, DEEP * period, period, true, false);
+    CHECK(g.current() == S::Held);
+    gateRun(g, t, (int) (SelectGate::HOLD_FIRST * 24) + 60, DEEP, 0.030, 0.012);
     CHECK(g.selecting());
-    g.choose(t + period, 0.031, period);
-    CHECK(g.current() == S::Native4 && g.reason() == W::Video && g.demotions() == 2);
-    CHECK(gateRun(g, t, 2000, 12, 0.010, 0.010) == 0);
-    // a seek keeps that decision; a new video (reset) does not
-    g.restart(t, {rate, false, false});
-    CHECK(g.current() == S::Native4);
+    // a load that lasts: the holds grow to HOLD_LONGEST, so few changes in an hour
+    const unsigned long long before = g.demotions();
+    for (int i = 0; i < 3600 * 24; i++, t += period) {
+        const bool sel = g.choose(t, DEEP * period, period);
+        g.done(t, sel ? (DEEP - 0.3) * period : 0.012, DEEP * period, period, sel, false);
+    }
+    CHECK(g.demotions() - before <= 34);
+    // a new video starts again
     g.reset();
     g.restart(t, {rate, false, false});
     CHECK(g.current() == S::Grace);
     // a step down of the engine (Control) or a miss while Selection runs: back to NATIVE4 as well
-    gateRun(g, t, 100, 6, 0.030, 0.012);
+    gateRun(g, t, 100, DEEP, 0.030, 0.012);
     CHECK(g.selecting());
     g.missed(t);
-    CHECK(g.current() == S::Held);
+    CHECK(g.current() == S::Held && g.reason() == W::Missed);
+    CHECK(gateRun(g, t, (int) (SelectGate::HOLD_MISSED * 24) - 5, DEEP, 0.030, 0.012) == 0);   // UI5: longer after a miss
     // while held, a short NATIVE4 queue restarts the wait
     double u = t;
-    gateRun(g, u, (int) (SelectGate::HOLD * 24) + 24, 1.0, 0.030, 0.012);
+    gateRun(g, u, (int) (SelectGate::HOLD_MISSED * 24) + 24, 1.0, 0.030, 0.012);
     CHECK(g.current() == S::Held);
+}
+
+// UI9: a scene that costs Selection 2.4 times as much for two seconds, through the film queue's own order (13 pairs
+// ahead, five workers, first come first served): no picture is missed, because Selection gives way while there is still
+// something in the queue. With UI5's thresholds (0.5 / 0.5 / two in a row) this very film missed pictures
+TEST(enhance_select_gate_gives_way_before_a_picture_is_missed) {
+    const double period = 1.0 / 24, start = 1;
+    struct Done { double at; bool selection; double took, lead, whole; };
+    for (const double load: {0.9, 1.0, 1.1, 1.2}) {
+        SelectGate g;
+        g.waitFirst();
+        double worker[5] = {}, feeder = 0;
+        std::vector<Done> open;
+        bool shown = false;
+        int missed = 0, selection = 0;
+        const int pairs = 24 * 40;
+        for (int i = 0; i < pairs; i++) {
+            const double due = start + (i + 1) * period;
+            feeder = std::max(feeder, std::max(0.0, due - 13 * period)) + 0.013;   // restoration's work first
+            double &w = *std::min_element(worker, worker + 5);
+            const double begins = std::max(w, feeder);
+            for (;;) {   // what was finished before it, in time's order
+                auto next = std::min_element(open.begin(), open.end(), [](const Done &a, const Done &b) { return a.at < b.at; });
+                if (next == open.end() || next->at > begins) break;
+                if (!shown && next->at >= start) {
+                    g.restart(start, {1920.0 * 1080 * 24, true, false});
+                    shown = true;
+                }
+                if (next->whole > 0) g.wholePair(next->whole, period);
+                else g.done(next->at, next->took, next->lead, period, next->selection, false);
+                open.erase(next);
+            }
+            const double hard = i >= 24 * 20 && i < 24 * 22 ? 2.4 : 1;
+            const double lead = due + 0.3 * period - begins;
+            const bool sel = g.choose(begins, lead, period);
+            selection += sel;
+            const double whole = (sel ? 0.150 * hard : 0.080 * (1 + 0.35 * (hard - 1))) * load, took = 0.8 * whole;
+            w = begins + whole;
+            missed += took > lead;
+            open.push_back({begins + took, sel, took, lead, 0});
+            if (!sel) open.push_back({begins + whole, sel, 0, 0, whole});
+        }
+        CHECK(missed == 0);
+        CHECK(g.demotions() >= 1 && g.demotions() <= 3 && selection > pairs / 2);   // it did give way, and came back
+    }
 }
 
 // NATIVE5-FIX2: two engines (two workers) analysing neighbouring pairs share the picture between them: the later one

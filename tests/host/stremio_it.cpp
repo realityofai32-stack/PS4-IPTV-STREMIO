@@ -484,9 +484,10 @@ TEST(stremio_it_play_hints_and_checks) {
     other.playlistUrl = server() + "/addonmulti/manifest.json";
     std::vector<iptv::Profile> collection = {p};
     svc.setCollection([&collection]() { return collection; });
-    auto ask = [&](bool episode, const std::string &id) {
+    using Asking = StremioService::Asking;
+    auto ask = [&](bool episode, const std::string &id, Asking how = Asking::Normal) {
         auto out = std::make_shared<StremioService::StreamsUpdate>();
-        CancelToken token = svc.streams(p, episode, id, [out](const StremioService::StreamsUpdate &u) { *out = u; });
+        CancelToken token = svc.streams(p, episode, id, [out](const StremioService::StreamsUpdate &u) { *out = u; }, how);
         double t0 = seconds();
         while (!out->done && seconds() - t0 < 30) {
             jobs.pump();
@@ -520,7 +521,20 @@ TEST(stremio_it_play_hints_and_checks) {
     CHECK(one.options.size() == 4 && again.options.size() == 4 && one.addons.size() == 2);
     CHECK(!one.options.empty() && !again.options.empty() && one.options[0].name == "Inline"
           && one.options[0].url != again.options[0].url);
-    CHECK_EQ(requests("/stream/series/show:1:1.json"), 4);   // both add-ons, both times
+    // UI8A: the second add-on's answer of a moment ago is used again (asked once), the first one's empty answer is not
+    // kept (asked both times); the same streams in the same order either way
+    CHECK_EQ(requests("/addonmulti/stream/series/show:1:1.json"), 1);
+    CHECK_EQ(requests("/addonplay/stream/series/show:1:1.json"), 2);
+    CHECK_EQ(requests("/stream/series/show:1:1.json"), 3);
+    // another try or a reconnect: every add-on is asked now, whatever is kept
+    StremioService::StreamsUpdate fresh = ask(true, "show:1:1", Asking::Fresh);
+    CHECK_EQ(requests("/addonmulti/stream/series/show:1:1.json"), 2);
+    CHECK_EQ(requests("/addonplay/stream/series/show:1:1.json"), 3);
+    CHECK(fresh.options.size() == one.options.size() && again.options.size() == one.options.size());
+    for (size_t i = 1; i < one.options.size() && i < again.options.size() && i < fresh.options.size(); i++) {
+        CHECK(one.options[i].url == again.options[i].url && one.options[i].url == fresh.options[i].url
+              && one.options[i].name == again.options[i].name);
+    }
     CHECK(ask(true, "show:1:2").addons.size() == 2);   // its neighbour asks every add-on as usual
 
     auto check = [&](sources::StreamOption o) {

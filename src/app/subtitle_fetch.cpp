@@ -13,9 +13,9 @@ namespace subfetch {
             req.cancel = cancel.shared();
             // the files of one source load one after the other (player/external_subtitles.h): a stalled or slow server
             // must not hold the next file back for long, and a file that fails is simply not offered (no retry)
-            req.connectTimeoutMs = 8000;
-            req.totalTimeoutMs = 15000;
-            req.stallTimeoutS = 8;
+            req.connectTimeoutMs = 12000;
+            req.totalTimeoutMs = 30000;
+            req.stallTimeoutS = 15;
             req.maxBytes = subtext::MAX_BYTES;
             req.retries = 0;
             http::Response r = http::get(req);

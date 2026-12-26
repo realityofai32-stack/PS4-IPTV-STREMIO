@@ -12,6 +12,7 @@
 #include "../../platform/log.h"
 #include "../../platform/termination.h"
 #include "../../torrent/mpv_bridge.h"
+#include "../../network/film_bridge.h"
 #include "../../smb/mpv_bridge.h"
 #include "../stability.h"
 #if V7_NATIVE
@@ -133,6 +134,10 @@ Mpv::Mpv(const std::string &configPath, bool initRender) {
     // or password in what mpv sees
     if (initRender && !smb::bridge::install(handle)) {
         LOG_W("mpv", "the network share protocol could not be registered: network shares cannot play");
+    }
+    // UI8A: films over HTTP(S) that the app reads itself play as "v7net://<id>" (network/film_bridge.h)
+    if (initRender && !filmstream::bridge::install(handle)) {
+        LOG_W("mpv", "the film protocol could not be registered");
     }
 
     if (initRender) {

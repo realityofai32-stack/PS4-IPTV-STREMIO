@@ -4,7 +4,7 @@
 // background). The grid is virtualized (7 columns, 2 whole rows and a third that peeks out under the bottom
 // fade); posters come from ImageLoader (kind Poster): the cells on screen first, then (NG28) two rows below and one
 // above once scrolling pauses. NG28: a Stremio category's next page is read as the selection nears its end.
-// Geometry: ui/layout.h (layout::catalog), docs/v7-ui-v2-layouts.md.
+// Geometry: ui2/geometry.h.
 //
 // The header line names the open category with its count and order. The focused poster grows a little, gets
 // the accent outline and full brightness (the others are dimmed), and shows its metadata under its title.
@@ -17,6 +17,9 @@
 #include "../platform/clock.h"
 #include "../core/format.h"
 #include "../platform/log.h"
+#include "../ui2/living.h"
+#include "../ui2/sort_panel.h"
+#include "../ui2/parts.h"
 
 using namespace c2d;
 using namespace iptv;
@@ -29,11 +32,10 @@ namespace {
     const int FAVORITES_ROW = 3;
     const int FIRST_CATEGORY_ROW = 4;
 
-    namespace L = layout::catalog;
 
     const size_t RECENT_LIMIT = 200;
     const double PREFETCH_PAUSE = 0.30;
-    const int MORE_AHEAD = 3 * L::COLUMNS;   // NG28: cells before a category's end at which its next page is read
+    const int MORE_AHEAD = 3 * ui2::catalog::COLUMNS;   // NG28: cells before a category's end at which its next page is read
 
     struct MovieTraits {
         using Item = Movie;
@@ -207,32 +209,9 @@ namespace {
         explicit BrowseScreen(App &a) : Screen(a), categoriesAdapter(this), gridAdapter(this) {
             ui::background(this);
             ui::Label *title = screens::header(this, tr(Traits::headingKey()), "", Traits::section());
-            context = new screens::HeaderContext(this, title);
+            context = new screens::HeaderContext(this);
             statusLabel = screens::headerStatus(this);
-
-            categoryList = new ui::ListView(FloatRect(layout::RAIL_X, L::GRID_Y, layout::RAIL_W, L::RAIL_H),
-                                            layout::RAIL_ROW_H, layout::RAIL_ROW_GAP, &categoriesAdapter);
-            add(categoryList);
-            grid = new ui::GridView(FloatRect(L::GRID_X, L::GRID_Y, L::GRID_W, L::GRID_H), L::POSTER_W, L::CELL_H,
-                                    L::COLUMNS, L::ROWS, &gridAdapter, L::PEEK_ROWS);
-            add(grid);
-            // the peek row and the rail's last rows dissolve before the hints
-            screens::bottomFade(this);
-
-            const float gw = L::GRID_W - L::SCROLL_GUTTER;
-            stateText = ui::label(this, "", theme::BODY, L::GRID_X, L::GRID_Y + 260, ui::Weight::Regular,
-                                  theme::textMuted());
-            stateText->setAlign(ui::Align::Center, gw);
-            stateText->setMaxWidth(gw - 160);
-            stateText->setMaxLines(3);
-            spinner = new ui::Spinner(18);
-            spinner->setPosition(L::GRID_X + (gw - 18 * 3.6f) / 2, L::GRID_Y + 380);
-            add(spinner);
-
-            hints = screens::hintBar(this, {});
-            sortMode = app.settings().sortMode(app.session().profile.id, Traits::TYPE);
-            categoryList->setSelected(ALL_ROW);
-            setFocus(0);
+            build(title);
             Traits::open(app);
             sync(true);
         }
@@ -240,13 +219,31 @@ namespace {
         const char *name() const override { return Traits::heading(); }
 
         int topSection() const override { return (int) Traits::section(); }   // §15: L1 / R1 switch sections here
+        bool atLeftEdge() const override { return focus == 0; }
+
+        void onMenu() override {
+            setFocus(1);   // Left in the drawer: the menu takes its place
+        }
 
         void onPause() override {
             app.images().want(std::vector<ImageRequest>());
         }
 
+        // the posters below what is on screen, in the order shown
+        void likely(std::vector<ImageLoader::Likely> &out) const override {
+            const auto &items = Traits::catalog(app).items();
+            const int from = std::max(0, grid->firstVisible()), to = std::min((int) visible.size(), from + 60 * ui2::catalog::COLUMNS);
+            for (int i = from; i < to; i++) {
+                const int at = visible[(size_t) i];
+                if (at >= 0 && at < (int) items.size()) {
+                    out.push_back({Traits::image(items[(size_t) at]), false});
+                }
+            }
+        }
+
         void onInputDeviceChanged() override {
             refreshState();   // the empty / failed states name a key
+            refreshInfo();
         }
 
         void onResume() override {
@@ -266,7 +263,23 @@ namespace {
                 grid->reload();
                 redraw();
             }
+            if (ui2::Living::litByTitles()) {
+                if (const Item *it = selectedItem()) {      // the page takes its light from the poster in focus
+                    ui2::Living::get().lightOf(app.images().get(ImageKind::PosterGrid, Traits::image(*it)));
+                }
+            }
             if (spinner->isVisible() && spinner->tick(now)) {
+                redraw();
+            }
+            if (skeleton->tick(now)) {
+                redraw();
+            }
+            if (previewAt >= 0 && now >= previewAt) {
+                preview();
+                redraw();
+            }
+            if (drawerShown != drawerX.value(now)) {
+                placeDrawer(now);
                 redraw();
             }
             if (spinner->isVisible() && now - lastProgressCheck >= 0.5) {
@@ -283,6 +296,9 @@ namespace {
         }
 
         void handleInput(const InputEvent &e) override {
+            if (drawerInput(e)) {
+                return;
+            }
             switch (e.button) {
                 case PadButton::Up:
                 case PadButton::Down: {
@@ -320,9 +336,6 @@ namespace {
                     // NEXT2 §5: the previous / next category whatever has the focus (L1 / R1 are the navigation's)
                     if (categoryList->moveSelection(e.button == PadButton::L2 ? -1 : 1)) {
                         selectCategory(categoryList->selected());
-                        if (focus == 1 && visible.empty()) {
-                            setFocus(0);
-                        }
                         moved(e.repeat);
                     }
                     return;
@@ -344,7 +357,7 @@ namespace {
                     if (!e.repeat && focus == 1) {
                         if (const Item *it = selectedItem()) {
                             bool on = app.library().toggleFavorite(Traits::TYPE, Traits::id(*it));
-                            app.favoriteChanged(Traits::TYPE, Traits::id(*it), on);
+                            app.favoriteChanged(Traits::TYPE, Traits::id(*it), on, it->title, Traits::image(*it));
                             app.saveLibrary();
                             app.toast(tr(on ? "favorites.added" : "favorites.removed"),
                                       on ? ToastKind::Success : ToastKind::Info);
@@ -391,17 +404,18 @@ namespace {
 
             C2DObject *createRow(float w, float h) override {
                 Row r;
-                r.bg = new ui::RowFrame(w, h, -1);   // the rail has no dividers: it stays quiet next to the grid
-                r.name = ui::label(r.bg, "", theme::LABEL, layout::ROW_PAD, ui::Label::centerOffset(theme::LABEL, h));
-                r.name->setMaxWidth(w - layout::ROW_PAD - 14);
+                r.bg = new ui::RowFrame(w, h);
+                r.name = ui::label(r.bg, "", theme::BODY, ui2::ROW_TEXT_X, ui::Label::centerOffset(theme::BODY, h));
+                r.name->setMaxWidth(w - 44 - 110);
+                r.count = ui::label(r.bg, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h) + 1, ui::Weight::Regular, theme::textMuted());
+                r.count->setAlign(ui::Align::Right, w - 20);
+                r.rule = ui::box(r.bg, FloatRect(0, -ui2::catalog::DRAWER_GAP / 2 - 1, w, 1), theme::divider(), 0);
                 rows.push_back(r);
                 return r.bg;
             }
 
             void bindRow(C2DObject *obj, int index, bool selected, bool focused) override {
-                // rest: quiet (muted while the grid has the focus); the open category: accent edge + semibold;
-                // focused: the accent-tinted surface
-                bool railFocused = screen->focus == 0;
+                // the open category in strong letters, the focused one on the plate
                 for (auto &r: rows) {
                     if (r.bg != obj) {
                         continue;
@@ -409,16 +423,21 @@ namespace {
                     int n = 0;
                     std::string name = screen->rowName(index, n);
                     r.name->setText(name);
-                    r.bg->setState(focused, selected);
-                    r.name->setWeight(selected ? ui::Weight::SemiBold : ui::Weight::Regular);
-                    r.name->setColor(focused ? theme::textStrong() : selected ? theme::textPrimary()
-                                     : railFocused ? theme::textSecondary() : theme::textMuted());
+                    r.bg->setState(focused);
+                    const bool open = index == screen->currentRow;
+                    ui2::show(r.rule, index == FIRST_CATEGORY_ROW);
+                    r.name->setWeight(focused || open ? ui::Weight::SemiBold : ui::Weight::Regular);
+                    r.name->setColor(focused ? theme::textStrong() : open ? theme::textPrimary() : theme::textSecondary());
+                    r.count->setText(index == RECENT_ROW || n > 0 ? withThousands((size_t) std::max(0, n)) : "");
+                    r.count->setColor(focused ? theme::textSecondary() : theme::textMuted());
                 }
             }
 
             struct Row {
                 ui::RowFrame *bg;
                 ui::Label *name;
+                ui::Label *count = nullptr;
+                RectangleShape *rule = nullptr;      // between the library's own lists and the provider's
             };
             BrowseScreen *screen;
             std::vector<Row> rows;
@@ -431,24 +450,10 @@ namespace {
 
             C2DObject *createCell(float w, float h) override {
                 Cell c;
-                c.root = new RectangleShape(FloatRect(0, 0, w, h));
-                c.root->setFillColor(theme::none());
-                c.poster = new ui::PosterView(FloatRect(0, 0, w, L::POSTER_H), theme::LABEL);
-                c.poster->setCornersRadius(theme::RADIUS);
-                c.poster->setFocusScale(L::POSTER_FOCUS_SCALE);
-                c.root->add(c.poster);
-                const float ty = L::POSTER_H + L::TITLE_GAP;
-                // only the focused poster has a caption: the whole title, over the gaps beside it and on two lines if
-                // needed (shortened titles under every poster said little and filled the page)
-                const float extra = 56;
-                c.title = ui::label(c.root, "", theme::LABEL, -extra / 2, ty, ui::Weight::SemiBold, theme::textStrong());
-                c.title->setAlign(ui::Align::Center, w + extra);
-                c.title->setMaxWidth(w + extra);
-                c.title->setMaxLines(2);
-                c.meta = ui::label(c.root, "", theme::CAPTION, -extra / 2, ty + 32, ui::Weight::Regular,
-                                   theme::textSecondary());
-                c.meta->setAlign(ui::Align::Center, w + extra);
-                c.meta->setMaxWidth(w + extra);
+                c.root = ui::box(nullptr, FloatRect(0, 0, w, h), theme::none(), 0);
+                c.tile = new ui2::Tile(c.root, FloatRect(0, 0, w, ui2::catalog::POSTER_H));
+                c.title = ui::label(c.root, "", theme::LABEL, 0, ui2::catalog::POSTER_H + 11);
+                c.title->setMaxWidth(w);
                 cells.push_back(c);
                 return c.root;
             }
@@ -464,26 +469,20 @@ namespace {
                     if (c.root != obj) {
                         continue;
                     }
-                    std::shared_ptr<ImageSet> img = screen->app.images().get(ImageKind::Poster, Traits::image(it));
-                    c.poster->set(Traits::title(it), img ? img->at(0).texture : nullptr,
-                                  img ? img->at(0).size : Vector2i());
-                    bool watched = false;
-                    c.poster->setProgress(Traits::progressOf(screen->app, it, watched));
-                    c.poster->setWatched(watched);
-                    c.poster->setDownloaded(Traits::downloaded(screen->app, it));
-                    c.poster->setFocused(focused);
-                    c.poster->setDimmed(!focused);
-                    c.title->setText(focused ? Traits::title(it) : "");
-                    const float line = std::round((float) theme::LABEL * 1.5f);
-                    c.meta->setText(focused && c.title->height() < line ? Traits::meta(screen->app, it) : "");
+                    bool seen = false;
+                    c.tile->set(Traits::title(it), screen->app.images().get(ImageKind::PosterGrid, Traits::image(it)));
+                    c.tile->setProgress(Traits::progressOf(screen->app, it, seen));
+                    c.tile->setMarks(seen, Traits::downloaded(screen->app, it));
+                    c.tile->setDim(!focused);
+                    c.title->setText(Traits::title(it));
+                    c.title->setColor(focused ? theme::textStrong() : theme::textSecondary());
                 }
             }
 
             struct Cell {
                 RectangleShape *root;
-                ui::PosterView *poster;
                 ui::Label *title;
-                ui::Label *meta;
+                ui2::Tile *tile = nullptr;
             };
             BrowseScreen *screen;
             std::vector<Cell> cells;
@@ -504,7 +503,8 @@ namespace {
                     return tr("browse.continue");
                 case FAVORITES_ROW:
                     count = (int) cat.favorites(app.library().favorites(Traits::TYPE)).size();
-                    return "\xE2\x98\x85  " + tr("home.favorites");
+                    // every name starts at the same place
+                    return tr("home.favorites");
                 default: {
                     const Category &c = cat.categories()[(size_t) (row - FIRST_CATEGORY_ROW)];
                     count = (int) cat.inCategory(c.id).size();
@@ -682,7 +682,13 @@ namespace {
                 text = currentRow == FAVORITES_ROW ? tr("browse.no_favorites", {screens::keyName(A::Favorite)})
                        : tr(currentRow == CONTINUE_ROW ? "browse.nothing_continue" : "browse.empty_category");
             }
-            stateText->setText(text);
+            // loading: where the posters will be; otherwise why there are none
+            const bool wait = loading && cat.empty();
+            ui2::show(skeleton, wait);
+            notice->setLines(st.status == CatalogStatus::Failed ? ui::Pict::Alert : ui::Pict::Movies, wait ? "" : text);
+            waiting = wait ? text.substr(0, text.find('\n'))
+                             + (shownProgress > 0 ? "   " + i18n::count("browse.loaded_so_far", shownProgress) : "") : "";
+            refreshHints();
             spinner->setVisibility(loading && cat.empty() ? Visibility::Visible : Visibility::Hidden);
 
             // the counts are on the header line already: the status only says where the list comes from
@@ -694,6 +700,9 @@ namespace {
             }
             if (!st.message.empty() && !cat.empty()) {
                 status = st.message;
+            }
+            if (status.empty() && currentRow != RECENT_ROW && currentRow != CONTINUE_ROW && !cat.empty()) {
+                status = tr("browse.sort_value", {sortModeName(sortMode, Traits::TYPE)});
             }
             statusLabel->setText(status);
             statusLabel->setColor(!st.message.empty() ? theme::warning() : theme::textMuted());
@@ -717,15 +726,12 @@ namespace {
             int dummy = 0;
             int row = currentRow < 0 ? ALL_ROW : currentRow;
             std::string name = row < categoriesAdapter.count() ? rowName(row, dummy) : "";
-            std::string meta;
-            if (!Traits::catalog(app).empty()) {
-                meta = i18n::count(Traits::countKey(), (long long) visible.size());
-                bool ownOrder = row == RECENT_ROW || row == CONTINUE_ROW;
-                if (!ownOrder) {
-                    meta += "   \xC2\xB7   " + std::string(sortModeName(sortMode, Traits::TYPE));
-                }
-            }
-            context->set(Traits::catalog(app).empty() ? "" : name, meta);
+            const Item *it = selectedItem();
+            std::string about = it != nullptr ? Traits::title(*it) : waiting;
+            const std::string more = it != nullptr ? Traits::meta(app, *it) : "";
+            context->set(about, more);
+            const float x = pager->getPosition().x;
+            pager->set(name, Traits::catalog(app).empty() ? "" : withThousands(visible.size()), 1340 - x);
         }
 
         // ------------------------------------------------------------------ options
@@ -843,20 +849,194 @@ namespace {
 
         void setFocus(int f) {
             focus = f;
-            categoryList->setFocused(focus == 0);
+            categoryList->setFocused(true);
             grid->setFocused(focus == 1);
+            previewAt = -1;
             if (focus == 0) {
-                hints->setHints({{A::Confirm, tr("common.open")}, {A::Page, tr("live.category")},
-                                 {A::Tabs, tr("nav.sections")}, {A::Search, tr("home.search")},
-                                 {A::Options, tr("browse.options_hint")}, {A::Back, tr("common.back")}});
-            } else {
-                hints->setHints({{A::Details, tr("browse.details")}, {A::Favorite, tr("common.favorite")},
-                                 {A::Page, tr("live.category")}, {A::Tabs, tr("nav.sections")},
-                                 {A::Options, tr("browse.options_hint")}, {A::Back, tr("live.categories")}});
+                openedAt = std::max(0, currentRow);
+                categoryList->setSelected(openedAt);
             }
-            categoryList->reload();   // rail texts step back while the grid has the focus
+            drawer->setShown(focus == 0);
+            drawerX.go(focus == 0 ? 1.0f : 0.0f, app.now(), ui2::PANEL, ui::smoothScrolling());
+            placeDrawer(app.now());
+            refreshHints();
             refreshInfo();
         }
+
+        // posters over the whole width, the categories in a drawer (Left at the first column); the
+        // drawer changes the category only when one is chosen
+        void build(ui::Label *title) {
+            namespace C = ui2::catalog;
+            const float x = ui2::header::X;
+            grid = new ui::GridView(FloatRect(x, C::GRID_Y, C::GRID_W, C::GRID_H), C::POSTER_W, C::CELL_H, C::COLUMNS, C::ROWS, &gridAdapter);
+            add(grid);
+            grid->setRing(new ui2::Ring(grid), C::POSTER_W, C::POSTER_H);
+            pager = new ui2::Pager(this, x + title->width() + 40, ui2::header::Y + ui2::header::H / 2 + 4);
+            std::vector<FloatRect> places;
+            for (int i = 0; i < C::COLUMNS * C::ROWS; i++) {
+                places.push_back(FloatRect(x + (float) (i % C::COLUMNS) * C::PITCH_X, C::GRID_Y + (float) (i / C::COLUMNS) * C::PITCH_Y,
+                                           C::POSTER_W, C::POSTER_H));
+            }
+            skeleton = new ui2::Skeleton(this, places);
+            notice = new ui2::Notice(this);
+            stateText = ui::label(this, "", theme::BODY, 0, 0);   // unused here
+            spinner = new ui::Spinner(18);
+            spinner->setVisibility(Visibility::Hidden);
+            drawer = ui2::appear(this, FloatRect(x, C::GRID_Y, C::DRAWER_W, C::DRAWER_LIST_H), theme::none(), -36, 0);
+            categoryList = new ui::ListView(FloatRect(0, 0, C::DRAWER_W + ui::ScrollBar::WIDTH + ui::ScrollBar::GAP, C::DRAWER_LIST_H),
+                                            C::DRAWER_ROW, C::DRAWER_GAP, &categoriesAdapter);
+            drawer->add(categoryList);
+            ui2::show(drawer, false);
+            sortPanel = new ui2::SortPanel(this, tr(Traits::sortKey()), {[this](SortMode m) { sortBy(m); }, [this]() { refreshCatalog(); },
+                                                                       [this]() { showDiagnostics(); }, [this]() { refreshHints(); }});
+            hints = screens::hintBar(this, {});
+            sortMode = app.settings().sortMode(app.session().profile.id, Traits::TYPE);
+            categoryList->setSelected(ALL_ROW);
+            setFocus(1);
+        }
+
+        // the posters make room for the categories
+        void placeDrawer(double now) {
+            drawerShown = drawerX.value(now);
+            const float by = std::round(ui2::catalog::DRAWER_SHIFT * drawerShown);
+            grid->setPosition(ui2::header::X + by, ui2::catalog::GRID_Y);
+            skeleton->setPosition(by, 0);
+            notice->setPosition(ui2::header::X + by, notice->getPosition().y);
+        }
+
+        // the category the focus rests on, beside the list
+        void preview() {
+            previewAt = -1;
+            if (categoryList->selected() != currentRow) {
+                selectCategory(categoryList->selected());
+                categoryList->reload();
+                moved(false);
+            }
+        }
+
+        void sortBy(SortMode m) {
+            if (m == sortMode) {
+                return;
+            }
+            sortMode = m;
+            app.settings().setSortMode(app.session().profile.id, Traits::TYPE, sortMode);
+            std::string err;
+            if (!app.settings().save(&err)) {
+                LOG_E("settings", "save failed: %s", err.c_str());
+            }
+            selectCategory(currentRow < 0 ? ALL_ROW : currentRow, true);
+            grid->setSelected(0);   // the new order starts at its top
+            refreshInfo();
+            requestImages(true);
+        }
+
+        bool drawerInput(const InputEvent &e) {
+            if (sortPanel->isOpen()) {
+                sortPanel->handle(e);
+                return true;
+            }
+            if (e.button == PadButton::Options) {
+                if (!e.repeat) {
+                    if (focus == 0) {
+                        preview();
+                        setFocus(1);
+                    }
+                    sortPanel->open(Traits::catalog(app).sortSupport(), Traits::TYPE, sortMode);
+                    refreshHints();
+                }
+                return true;
+            }
+            if (focus != 0) {
+                if (e.button == PadButton::Circle) {   // a place of the menu: back to Home
+                    if (!e.repeat) app.pop();
+                    return true;
+                }
+                if (e.button == PadButton::R3) {       // from any column
+                    if (!e.repeat) setFocus(0);
+                    return true;
+                }
+                if (e.button == PadButton::Cross && visible.empty()) {
+                    if (!e.repeat && Traits::status(app).status == CatalogStatus::Failed) Traits::open(app);   // retry
+                    return true;
+                }
+                return false;
+            }
+            const auto step = [this](int by) {
+                if (categoryList->moveSelection(by)) {
+                    previewAt = app.now() + PREVIEW_AFTER;
+                }
+            };
+            switch (e.button) {
+                case PadButton::Up:
+                case PadButton::Down:
+                    step(e.button == PadButton::Up ? -1 : 1);
+                    return true;
+                case PadButton::L2:
+                case PadButton::R2:
+                    step(e.button == PadButton::L2 ? -categoryList->pageSize() : categoryList->pageSize());
+                    return true;
+                case PadButton::Cross:
+                case PadButton::Right:
+                case PadButton::R3:
+                    if (!e.repeat) {
+                        preview();
+                        setFocus(1);
+                    }
+                    return true;
+                case PadButton::Circle:
+                    if (!e.repeat) {
+                        categoryList->setSelected(openedAt);      // nothing chosen: what was open before
+                        preview();
+                        setFocus(1);
+                    }
+                    return true;
+                case PadButton::Left:
+                case PadButton::Square:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        void refreshHints() {
+            if (focus == 0) {
+                hints->setHints({{A::Confirm, tr("ui2.show")}, {A::Options, tr("browse.sort")}, {A::Tabs, tr("nav.sections")}, {A::Search, ""},
+                                 {A::Page, ""}, {A::OpenDetails, ""}, {A::Back, tr("common.close")}});
+                return;
+            }
+            if (sortPanel->isOpen()) {
+                hints->setHints({{A::Confirm, tr("common.select")}, {A::Change, tr("ui2.sort.turn")}, {A::Tabs, tr("nav.sections")},
+                                 {A::Back, tr("common.close")}});
+                return;
+            }
+            const bool failed = visible.empty() && Traits::status(app).status == CatalogStatus::Failed;
+            screens::Hints h;
+            if (failed) {
+                h.push_back({A::Confirm, tr("common.try_again")});
+            } else if (!visible.empty()) {
+                h.push_back({A::Details, tr("browse.details")});
+                h.push_back({A::Favorite, tr("common.favorite")});
+            }
+            h.push_back({A::Options, tr("browse.options_hint")});
+            h.push_back({A::OpenDetails, tr("live.categories")});
+            h.push_back({A::Search, tr("home.search")});
+            h.push_back({A::Page, ""});
+            h.push_back({A::Tabs, tr("nav.sections")});
+            h.push_back({A::Back, tr("common.back")});
+            hints->setHints(h);
+        }
+
+        ui2::Pager *pager = nullptr;
+        ui2::Skeleton *skeleton = nullptr;
+        ui2::Notice *notice = nullptr;
+        ui2::Appear *drawer = nullptr;
+        ui2::SortPanel *sortPanel = nullptr;
+        static constexpr double PREVIEW_AFTER = 0.25;       // s the focus rests on a category before its titles are shown
+        double previewAt = -1;
+        int openedAt = ALL_ROW;
+        ui2::Glide drawerX;
+        float drawerShown = -1;
+        std::string waiting;     // what is loading, on the line of the focused title
 
         void moved(bool repeating) {
             restoreId.clear();   // NG28: the viewer moved: no earlier place is waited for any more
@@ -898,13 +1078,15 @@ namespace {
         }
 
         void requestImages(bool prefetch) {
+            prefetch = prefetch && connection::rulesOf(app.settings().get().connection).nearRows;
             std::vector<ImageRequest> req;
             if (app.settings().get().loadImages && !visible.empty()) {
                 const auto &items = Traits::catalog(app).items();
                 int n = (int) visible.size();
                 auto add = [&](int i) {
                     if (i >= 0 && i < n && visible[(size_t) i] >= 0 && visible[(size_t) i] < (int) items.size()) {
-                        req.push_back({ImageKind::Poster, Traits::image(items[(size_t) visible[(size_t) i]])});
+                        const ImageKind kind = ImageKind::PosterGrid;
+                        req.push_back({kind, Traits::image(items[(size_t) visible[(size_t) i]])});
                     }
                 };
                 add(grid->selected());
@@ -914,10 +1096,10 @@ namespace {
                     add(i);
                 }
                 // NG28: two rows below (where the selection usually goes) and one above, once scrolling pauses
-                for (int d = 1; prefetch && d <= 2 * L::COLUMNS; d++) {
+                for (int d = 1; prefetch && d <= 2 * ui2::catalog::COLUMNS; d++) {
                     add(last + d);
                 }
-                for (int d = 1; prefetch && d <= L::COLUMNS; d++) {
+                for (int d = 1; prefetch && d <= ui2::catalog::COLUMNS; d++) {
                     add(first - d);
                 }
             }

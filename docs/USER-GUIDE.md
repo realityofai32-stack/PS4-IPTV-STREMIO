@@ -1,7 +1,7 @@
-# V7 Player 1.1 user guide
+# V7 Player 1.2 user guide
 
 The details behind the [README](../README.md). For what changed in this release and how it was tested, see the
-[1.1.0 release notes](releases/v1.1.0.md) and the [1.1.1 startup fix](releases/v1.1.1.md).
+[1.2.0 release notes](releases/v1.2.0.md); earlier: [1.1.1](releases/v1.1.1.md), [1.1.0](releases/v1.1.0.md).
 
 - [Lite and Premium](#lite-and-premium)
 - [Installing and updating](#installing-and-updating)
@@ -34,18 +34,18 @@ every Premium 1.x update. More on how the editions are built: [EDITIONS.md](ng25
 
 You need a PS4 that can install homebrew packages (for example with GoldHEN) and a USB drive formatted exFAT or FAT32.
 
-1. Download `V7-Player-Lite-1.1.1.pkg` from
+1. Download `V7-Player-Lite-1.2.0.pkg` from
    [Releases](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/releases/latest). Check it against
    `SHA256SUMS` if you like.
 2. Copy it to the USB drive and install it with your homebrew package installer.
 3. Start **V7 Player Lite** and choose **Add Source**, or **Local Media** to play files on the console.
 
-**Updating** from V7 Player 1.1.0, 1.0.0, v0.5.0 or V7 IPTV v0.4.0: install the new package over the old one. Your sources,
+**Updating** from any earlier version: install the new package over the old one. Your sources,
 accounts, settings, favorites, history, Continue Watching, playlists and downloads are kept. A few settings that
-1.1.0 no longer shows (see the release notes) take their fixed values.
+1.1.0 and later no longer show (see the release notes) take their fixed values.
 
-**Premium:** install `V7-Player-Premium-1.1.1.pkg` from Patreon the same way. It appears as a second application,
-**V7 Player Premium**, and finds the sources and settings you already have. It installs over Premium 1.1.0 or 1.0.0. You can
+**Premium:** install `V7-Player-Premium-1.2.0.pkg` from Patreon the same way. It appears as a second application,
+**V7 Player Premium**, and finds the sources and settings you already have. It installs over any earlier Premium. You can
 keep or delete Lite.
 
 The application stores its data in `/data/PS4IPTV/`. Source details stay on the console.
@@ -214,7 +214,7 @@ If V7 Player closes before its first screen, start it once more: it then writes 
 
 ## Building from source
 
-Build and verification scripts are in `scripts/`, with PS4 toolchain files in `cmake/`. The [v1.1.1 project code](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/tree/v1.1.1) is available on GitHub.
+Build and verification scripts are in `scripts/`, with PS4 toolchain files in `cmake/`. The [1.2.0 project code](https://github.com/realityofai32-stack/PS4-IPTV-STREMIO/tree/v1.2.0-source) is available on GitHub.
 The complete source bundle with third-party dependencies is provided on the release page. Library versions, the security fixes applied to them
 and what remains open: [docs/release-1.0.0/DEPENDENCY-SECURITY.md](release-1.0.0/DEPENDENCY-SECURITY.md).
 Step-by-step build instructions for both editions: [BUILDING.md](ng25/BUILDING.md).

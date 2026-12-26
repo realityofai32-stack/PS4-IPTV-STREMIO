@@ -361,7 +361,8 @@ namespace gpu {
     }
 
     bool Painter::sendSlice(int job, const PaintJob &p, const Layout &layout, int from, int to, uint8_t *out,
-                            int slice, const SelectUse *select, double &notice, uint64_t &ticks, std::string &error) {
+                            int slice, const SelectUse *select, threads::Prompt &prompt, double &notice,
+                            uint64_t &ticks, std::string &error) {
         uint8_t *base = jobData(job), *arguments = base + COMMAND_BYTES, *label = arguments + ARGUMENT_BYTES;
         auto *stamps = reinterpret_cast<uint64_t *>(label + RESTORE_STAMPS_AT);
         auto *words = reinterpret_cast<uint32_t *>(base);
@@ -489,6 +490,7 @@ namespace gpu {
             }
         }
         const double start = device.seconds();
+        double worked = 0;             // UI4: seconds of the pair's next vectors meanwhile (PaintJob::ahead)
         double look = start;           // NG17-FIX1: the last look that saw it running
         for (int looks = 0; __atomic_load_n(done, __ATOMIC_ACQUIRE) != wanted; looks++) {
             look = device.seconds();
@@ -498,9 +500,19 @@ namespace gpu {
                 error = "work did not end in time";
                 return false;
             }
-            device.sleep(200);
+            // UI4: this thread has the pair's next vectors to find: a small part of them instead of sleeping, at its
+            // own low priority (as all such work), then the next look
+            if (p.ahead != nullptr && p.ahead->more()) {
+                prompt.rest();
+                p.ahead->step();
+                worked += device.seconds() - look;
+            } else {
+                prompt.resume();
+                device.sleep(200);
+            }
         }
         const double seen = device.seconds();
+        prompt.resume();
         notice += std::max(0.0, seen - look);
         device.fence();
         const uint64_t t0 = __atomic_load_n(&stamps[0], __ATOMIC_ACQUIRE), t1 = __atomic_load_n(&stamps[1], __ATOMIC_ACQUIRE);
@@ -516,7 +528,8 @@ namespace gpu {
                 learnSelect(got, t0, t1);
             }
         }
-        if (p.waited) *p.waited += device.seconds() - start;   // submitted until done: the GPU's time, not this thread's
+        // submitted until done: the GPU's time, not this thread's (but for what it did meanwhile)
+        if (p.waited) *p.waited += std::max(0.0, device.seconds() - start - worked);
         return true;
     }
 
@@ -644,7 +657,7 @@ namespace gpu {
         };
         {
             const Sending sendingNow(*this);
-            const threads::Prompt prompt(fix1Way);   // NG17-FIX1: only sends and waits here
+            threads::Prompt prompt(fix1Way);   // NG17-FIX1: only sends and waits here (UI4: or works ahead, see sendSlice)
             // NATIVE5: the choice first (its last program writes the block words). NATIVE5-FIX1: in the first slice's
             // submission (painter_select.cpp appendSelect)
             for (int slice = 0; slice < SLICES; slice++) {
@@ -654,8 +667,8 @@ namespace gpu {
                     return Made::No;
                 }
                 const SelectUse *choose = slice == 0 && job.select != nullptr ? &hold.select : nullptr;
-                if (!sendSlice(at, job, layout, hold.frame[0], hold.frame[1], out, slice, choose, notice, ticks,
-                               error)) {
+                if (!sendSlice(at, job, layout, hold.frame[0], hold.frame[1], out, slice, choose, prompt, notice,
+                               ticks, error)) {
                     if (outSlot >= 0 && device.stuck) {
                         pool->quarantine(outSlot);   // the GPU may still write it, after the frame was given back
                     }

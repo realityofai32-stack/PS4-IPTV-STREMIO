@@ -1,0 +1,23 @@
+# 1.2.0: a film's download from an add-on's direct link (PREVIEW_VIDEO larger than 20 MB: it completes; the usual small
+# one stands for an add-on's status clip: refused)
+wait 5
+press r1
+wait 2.5
+press x
+wait 4
+shot film
+press right 2
+wait 0.5
+shot film-focus
+press x 1
+wait 2
+shot sheet
+expect source-sheet
+press x 1
+wait 1
+open downloads
+wait 1.5
+shot downloading
+wait 8
+shot downloads
+quit

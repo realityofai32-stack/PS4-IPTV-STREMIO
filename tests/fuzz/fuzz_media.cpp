@@ -122,8 +122,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 }
             }
             for (const auto &p: streams.playable) {
-                // only direct http(s) addresses are ever playable (no torrent, no YouTube page, no magnet)
-                REQUIRE(p.url.compare(0, 7, "http://") == 0 || p.url.compare(0, 8, "https://") == 0);
+                // playable: a direct http(s) address, or (1.0.0) a valid torrent with exactly its own magnet link;
+                // never a YouTube page, another scheme or a magnet that names no torrent
+                const bool http = p.url.compare(0, 7, "http://") == 0 || p.url.compare(0, 8, "https://") == 0;
+                REQUIRE(http != p.torrent.valid());
+                REQUIRE(http || p.url == torrent::canonicalMagnet(p.torrent));
             }
         }
     }

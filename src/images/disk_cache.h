@@ -1,4 +1,5 @@
-// Persistent image cache: <dir>/<cacheKey>.img holding the downloaded bytes (host-testable, thread-safe).
+// Persistent image cache: <dir>/<cacheKey>.img holding the downloaded bytes (host-testable, thread-safe). Files are read
+// and written outside the lock: a worker that stores a picture never makes the others wait for the disk.
 //
 // File layout (little endian): "PIC1" | u64 verifyHash(url) | i64 fetchedAt (unix) | u32 length |
 // u32 FNV-1a-32 of the payload | payload. A wrong hash, length or checksum is reported as Corrupt and the
@@ -13,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace images {
 
@@ -45,6 +47,10 @@ namespace images {
         bool put(const std::string &normalizedUrl, const std::string &bytes, int64_t now,
                  std::string *error = nullptr);
 
+        // the picture is stored and not Stale; it counts as used now. Never waits: -1 = not known yet (the folder was not
+        // read so far, or a worker holds the cache this very moment), 0 = no, 1 = yes
+        int has(const std::string &normalizedUrl, int64_t now);
+
         void remove(const std::string &normalizedUrl);
 
         // deletes every cache file; returns the bytes freed
@@ -67,6 +73,8 @@ namespace images {
         struct Entry {
             int64_t size = 0;
             int64_t lastUse = 0;
+            uint64_t version = 0;      // of the file: a new one each time it is written
+            int64_t fetched = 0;       // unix: the file's own time after a start
         };
 
         void openLocked();
@@ -80,7 +88,9 @@ namespace images {
         bool opened = false;
         int64_t total = 0;
         int64_t useClock = 0;
+        uint64_t versions = 0;
         std::unordered_map<std::string, Entry> entries;   // key -> entry
+        std::unordered_set<std::string> writing;          // keys whose file is being written, outside the lock
     };
 }
 

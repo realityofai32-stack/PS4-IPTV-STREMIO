@@ -31,8 +31,16 @@ namespace ui {
         // NG16-FIX1: faces of the subtitle style preview only (the UI itself is Inter): DejaVu Sans, Instrument Serif
         // (each falls back to Inter Regular when its file is missing)
         Wide,
-        Serif
+        Serif,
+        Title,      // the titles: the face of the theme in use (setTitleFace), V7's own V7 Title (Manrope ExtraBold)
+        Face        // titleFace(): the titles' face of any theme
     };
+
+    // UI6: a theme's title face (palette::Face), whatever theme is in use; the file is read when it is first asked for
+    inline Weight titleFace(int face) { return (Weight) ((int) Weight::Face + face); }
+
+    // Weight::Title is this face from now on (labels made before keep theirs until they are set anew)
+    void setTitleFace(int face);
 
     enum class Align {
         Left,
@@ -59,6 +67,18 @@ namespace ui {
     };
 
     TextStats textStats();
+
+    // one line's width, without a label (left-to-right text)
+    float textWidth(const std::string &text, unsigned size, Weight weight = Weight::Regular);
+
+    // the glyph is rasterised now (it is uploaded with the next drawn label), not when a page first shows it
+    void prepareGlyph(Weight weight, unsigned size, char32_t codePoint);
+
+    // the title face has every letter of `text`: a title is drawn in one face, never in a mix (it has Latin, Greek and
+    // Cyrillic; any other script is Inter's and the fallback fonts')
+    bool titleCovers(const std::string &text);
+
+    bool titleCovers(const std::string &text, int face);
 
     class Label : public c2d::Transformable {
 
@@ -128,7 +148,8 @@ namespace ui {
 
         c2d::VertexArray vertices;                                      // UI font glyphs
         std::unique_ptr<c2d::VertexArray> fallbackVertices[FALLBACK_FONTS];   // other scripts
-        unsigned atlasGeneration[2 + FALLBACK_FONTS + 1] = {0, 0, 0, 0, 0};   // + the preview's serif face
+        static constexpr int TITLE_FACES = 2;        // palette::Face
+        unsigned atlasGeneration[2 + FALLBACK_FONTS + 1 + TITLE_FACES] = {};   // + the preview's serif face, the title faces
         unsigned usedFonts = 0;                                         // bit per font index
         float layoutWidth = 0;
         float layoutHeight = 0;

@@ -1,0 +1,35 @@
+# A film's and a series' own page; opened from Discover
+wait 5
+press r1
+wait 2.5
+press x
+wait 2.5
+shot film
+press right 2
+wait 0.4
+shot film-focus
+press o
+wait 1
+press down
+wait 1.5
+press x
+wait 2.5
+shot series
+press down
+wait 0.6
+shot series-episodes
+press right 3
+wait 1.5
+shot series-later
+press r1
+wait 1.5
+shot series-season2
+press options
+wait 1.5
+shot series-options
+press o
+wait 0.8
+press triangle
+wait 1
+shot series-menu
+quit

@@ -68,12 +68,13 @@ namespace gpu {
                                                   &gpuselect::selLand1, &gpuselect::selLand2, &gpuselect::selLand3,
                                                   &gpuselect::selLandFull, &gpuselect::selBounds, &gpuselect::selGather,
                                                   &gpuselect::selRing, &gpuselect::selCosts, &gpuselect::selSweep,
-                                                  &gpuselect::selBad, &gpuselect::selTrust, &gpuselect::selRows};
+                                                  &gpuselect::selMend, &gpuselect::selBad, &gpuselect::selTrust,
+                                                  &gpuselect::selRows};
         constexpr int PROGRAMS = (int) (sizeof(ORDER) / sizeof(ORDER[0]));
         // the stamp (PainterStats::selectProgramMs) after each: one for the landing cells' six programs
-        constexpr int STAMP_OF[PROGRAMS] = {0, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+        constexpr int STAMP_OF[PROGRAMS] = {0, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
         constexpr bool STAMPED[PROGRAMS] = {true, false, false, false, false, false, true, true, true, true, true, true,
-                                            true, true, true};
+                                            true, true, true, true};
     }
 
     size_t Painter::selectMemoryBytes() {
@@ -387,7 +388,7 @@ namespace gpu {
         if (s.selectTimed == 0) {
             return "choice not timed";
         }
-        static const char *const NAMES[] = {"planes", "land", "bounds", "gather", "ring", "costs", "sweep", "bad", "trust",
+        static const char *const NAMES[] = {"planes", "land", "bounds", "gather", "ring", "costs", "sweep", "mend", "bad", "trust",
                                             "rows"};
         static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == PainterStats::SELECT_PROGRAMS, "a name for every program");
         std::string out = diag::format("choice p50 %.2f p95 %.2f (mean ms:", s.select.percentile(0.5),

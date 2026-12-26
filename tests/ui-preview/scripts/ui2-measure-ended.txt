@@ -1,0 +1,9 @@
+# the interface measurement started and ended by the viewer's Circle: the report is written, Settings is back
+wait 7
+open ui-measure
+wait 45
+press o 1
+wait 3
+expect settings
+shot 01-ended
+quit

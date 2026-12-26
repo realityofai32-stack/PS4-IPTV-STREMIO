@@ -15,7 +15,7 @@ SOURCES="src/player/enhance/motion.cpp src/player/enhance/selection.cpp src/play
 PAINTER="src/player/gpu/painter.cpp src/player/gpu/painter_motion.cpp src/player/gpu/painter_restore.cpp
     src/player/gpu/painter_select.cpp src/player/gpu/motion_plan.cpp src/player/gpu/frame_pool.cpp src/player/enhance/pipeline.cpp
     src/player/enhance/restoration.cpp src/player/enhance/task_pool.cpp src/player/bench/gpu_bench.cpp
-    src/player/enhance/session.cpp src/player/enhance/capture.cpp src/core/hash.cpp
+    src/player/enhance/session.cpp src/player/enhance/repeats.cpp src/player/enhance/capture.cpp src/core/hash.cpp
     src/player/gpu/warm_up.cpp src/player/gpu/console_check.cpp src/player/gpu/gpu_gate.cpp"
 CL='-DHOST_CL_FILE="../../src/player/gpu/paint.cl"'
 ASAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined"

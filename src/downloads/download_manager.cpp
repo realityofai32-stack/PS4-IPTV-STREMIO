@@ -335,8 +335,8 @@ namespace dl {
             }
         }
         static const Credentials NONE;
-        if (best->isTorrent()) {
-            found = &NONE;   // NG27: a torrent needs no account
+        if (best->fromAddon()) {
+            found = &NONE;   // NG27: a torrent (1.2.0: an add-on's link) needs no account
         }
         if (found == nullptr || (!best->profileTag.empty() && profileTag(found->server, found->username) != best->profileTag)) {
             best->state = State::Failed;
@@ -396,6 +396,8 @@ namespace dl {
             std::function<void(int64_t written, int64_t total, double speed, double eta)> progress;
             std::function<void(int64_t durable)> durable;
             std::function<void(const TransferStats &)> publish;   // diagnostics, at the UI rate and at the end
+            bool link = false;             // 1.2.0: from an add-on's link: what it gives is checked before anything is written
+            double durationHint = 0;
 
             Plan plan;
             bool headSeen = false;
@@ -418,7 +420,18 @@ namespace dl {
             bool onHead(const ResponseHead &h) override {
                 headSeen = true;
                 httpStatus = h.status;
+                if (link && h.status >= 200 && h.status < 300) {
+                    const int64_t size = h.range.valid ? h.range.total : h.contentLength;
+                    if (tooSmallForAFilm(size, durationHint)) {
+                        problem = Problem::NotAFilm;    // what is there already stays
+                        return false;
+                    }
+                }
                 plan = planResponse(requestOffset, expectedTotal, h);
+                if (link && plan.action == Plan::Action::RestartFromZero && requestOffset > RESTART_CONFIRM_BYTES) {
+                    plan.action = Plan::Action::AskRestart;     // another file now: never thrown away unasked
+                    plan.problem = Problem::RestartNeeded;
+                }
                 // Range support: a resume answered with 206, or (fresh download) the Accept-Ranges header
                 int rangeSupport = requestOffset > 0 ? (h.status == 206 ? 1 : 0)
                                    : h.acceptRanges.empty() ? -1 : h.acceptRanges == "none" ? 0 : 1;
@@ -657,17 +670,38 @@ namespace dl {
             } else if (work.expectedBytes > FOUR_GIB - 1 && largeFiles < 0) {
                 problem = Problem::FileTooLarge;
             } else {
-                std::string url = cfg.buildUrl ? cfg.buildUrl(c, work.kind, work.contentId, work.extension) : "";
-                for (int restarts = 0;; restarts++) {
+                Link link;
+                if (!work.isLink()) {
+                    link.ok = true;
+                    link.url = cfg.buildUrl ? cfg.buildUrl(c, work.kind, work.contentId, work.extension) : "";
+                } else {
+                    link = cfg.resolveLink ? cfg.resolveLink(work, cancelFlag) : Link();
+                    if (cancelFlag && cancelFlag->load()) {
+                        link.ok = false;
+                        end = End::Stopped;
+                    } else if (!link.ok) {
+                        problem = link.gone ? Problem::HttpNotFound : Problem::Network;
+                        end = link.gone ? End::Fail : End::Retry;
+                        LOG_W("downloads", "%s: %s", work.fileName.c_str(), link.gone ? "no add-on has the picked stream any more"
+                                                                                      : "the add-ons gave no address");
+                    }
+                }
+                for (int restarts = 0; link.ok; restarts++) {
                     TransferRequest req;
-                    req.url = url;
+                    req.url = link.url;
+                    req.headers = link.headers;
+                    req.userAgent = link.userAgent;
                     req.offset = offset;
-                    req.ifRange = offset > 0 ? (!etag.empty() ? etag : lastModified) : "";
+                    // a link asked for again may lead to another server, whose ETag differs for the same file: the
+                    // size decides then (planResponse)
+                    req.ifRange = offset > 0 && !work.isLink() ? (!etag.empty() ? etag : lastModified) : "";
                     req.cancel = cancelFlag;
                     req.receiveBuffer = cfg.receiveBuffer;
                     req.transferBuffer = cfg.transferBuffer;
                     FileSink sink(file, offset, offset > 0 ? total : -1, cfg, largeFiles);
                     sink.cancel = cancelFlag;
+                    sink.link = work.isLink();
+                    sink.durationHint = work.durationHint;
                     sink.diag.stats().title = work.title;
                     sink.diag.begin(cfg.clock(), offset, req.transferBuffer);
                     int manifestBase = manifestWrites.load();
@@ -770,7 +804,7 @@ namespace dl {
                         problem = sink.problem;
                         needed = sink.neededBytes;
                         available = sink.availableBytes;
-                        end = isRetryable(problem) ? End::Retry : End::Fail;
+                        end = isRetryable(problem) || (work.isLink() && httpStatus >= 400 && httpStatus < 500) ? End::Retry : End::Fail;
                         break;
                     }
                     switch (r.outcome) {
@@ -793,7 +827,8 @@ namespace dl {
                             break;
                         case TransferResult::Outcome::HttpError:
                             problem = problemForStatus(httpStatus);
-                            end = isRetryable(problem) ? End::Retry : End::Fail;
+                            // a link that is refused or gone has expired: the next attempt asks for a new one
+                            end = isRetryable(problem) || (work.isLink() && httpStatus >= 400 && httpStatus < 500) ? End::Retry : End::Fail;
                             break;
                         default:
                             problem = Problem::HttpServer;
@@ -814,7 +849,21 @@ namespace dl {
             }
             file.close();
             int64_t size = fs::fileSize(part);
-            if (total >= 0 && size != total) {
+            std::string head;
+            if (work.isLink()) {
+                if (FILE *f = fopen(part.c_str(), "rb")) {
+                    char first[64];
+                    head.assign(first, fread(first, 1, sizeof(first), f));
+                    fclose(f);
+                }
+            }
+            if (work.isLink() && (tooSmallForAFilm(size, work.durationHint) || startsAsText(head))) {
+                problem = Problem::NotAFilm;
+                end = End::Fail;
+                fs::removeFile(part);
+                written = 0;
+                LOG_W("downloads", "%s: %lld bytes that are no film: removed", work.fileName.c_str(), (long long) size);
+            } else if (total >= 0 && size != total) {
                 problem = Problem::SizeMismatch;
                 end = End::Fail;
                 LOG_E("downloads", "%s: size %lld, expected %lld", work.fileName.c_str(), (long long) size,
@@ -1068,7 +1117,7 @@ namespace dl {
                         c = &cr;
                     }
                 }
-                if (c == nullptr && !item.isTorrent()) {
+                if (c == nullptr && !item.fromAddon()) {
                     return Enqueue::NoProfile;
                 }
                 int64_t avail = cfg.freeSpace(cfg.root);
@@ -1079,7 +1128,7 @@ namespace dl {
                 for (const auto &it: list) {
                     taken.push_back(it.fileName);
                 }
-                if (c != nullptr && !item.isTorrent()) {
+                if (c != nullptr && !item.fromAddon()) {
                     item.profileName = c->name;
                     item.profileTag = profileTag(c->server, c->username);
                 } else {

@@ -17,6 +17,7 @@
 #define PS4IPTV_PLAYER_ENHANCE_PIPELINE_H
 
 #include "select_budget.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -164,6 +165,10 @@ namespace enhance {
         double speed = 1;            // §12: mpv's playback speed
         bool speedLimited = false;   // §12: restoration stopped by the speed (fps * speed > MAX_RESTORE_RATE)
         uint64_t input = 0, output = 0;
+        // UI7: film in a faster stream (repeats.h): the film's own pictures a second while it is believed (0: none; then
+        // sourceFps is it), and the repeated source pictures left out so far
+        double filmFps = 0;
+        uint64_t leftOut = 0;
         uint64_t calculated = 0;     // finished by motion compensation, including queued output
         uint64_t generated = 0;      // motion-compensated frames returned to the filter graph
         uint64_t generatedHigh = 0;  // those made at full interpolation quality
@@ -172,6 +177,11 @@ namespace enhance {
         uint64_t searchedElsewhere = 0;    // ... whose vectors its MotionMaker found (NG9)
         uint64_t repeated = 0;       // returned source frames used in place of an interpolated frame
         uint64_t cutSubstitutes = 0; // deliberate copies at scene changes, part of repeated
+        // UI3B: ... and inside a scene, where more than half of the picture has no partner in the next one (a muzzle
+        // flash; PairMotion::tooDifferent()): the engine decided not to draw, it was not late. Part of repeated
+        uint64_t differentSubstitutes = 0;
+        // the made pictures that were not there when they were shown: neither of the two above
+        uint64_t missed() const { return repeated - std::min(repeated, cutSubstitutes + differentSubstitutes); }
         uint64_t cuts = 0;
         // NG15: pairs whose two source pictures are the same (a still scene, animation drawn on twos): the pictures
         // between them are rightly the same picture again. Not a failure of the smoothing, unlike a substitute.
@@ -237,6 +247,9 @@ namespace enhance {
         // consistency, the graphics; and the sources another pair had built already, of 2 a pair
         double selectStageMs[5] = {};
         uint64_t selectStaged = 0, sourcesShared = 0;
+        // UI4A: of a pair's time, what was done for its next picture while the graphics processor drew the one before
+        // (MotionEngine: Ahead), ms a pair that made pictures
+        Timings ahead;
         int startupBuffered = 0;    // source groups ready before the first output
         int maxBuffered = 0;       // source pictures kept ahead by this filter
         Timings pair, wait, filter;  // ms: a whole pair on one thread, mpv's waits, a picture's preparation
@@ -498,7 +511,7 @@ namespace enhance {
         SelectGate gate;
         bool largeSmoothAllowed = true;
         double graceUntil = -1;                       // +inf before the first picture of a start or a seek
-        uint64_t graceMissedSeen = 0;                 // repeated - cutSubstitutes at the last look
+        uint64_t graceMissedSeen = 0;                 // Stats::missed() at the last look
         double motionDropStart = -1;
         uint64_t motionDropBase = 0;
         bool slowWindow = false;                      // a window under REALTIME_SLOW ended after the grace

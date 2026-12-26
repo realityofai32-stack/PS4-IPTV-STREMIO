@@ -1,0 +1,12 @@
+# the Stremio sign-in with a phone (the stand-in's code; no real account)
+wait 6
+open stremio
+wait 1.5
+press x
+wait 0.6
+press x
+wait 2.5
+shot link
+press o
+wait 0.5
+quit

@@ -168,6 +168,13 @@ namespace streamchoice {
     // means the viewer picks one (the player opens the source sheet).
     size_t continuing(const std::vector<sources::StreamOption> &options, const Remembered *item, const Remembered *series);
 
+    // The stream that starts without asking. `current` (the one playing before a reconnect) and `picked` (by hand), as
+    // pickKey() writes them, come first; what the title is remembered by only counts when neither was chosen for this
+    // playback, or when it is that very stream (it played: its release may go on in the series). A stream the viewer
+    // turned away from never comes back because its add-on answers sooner (console, UI2B: 76 was picked, 5 played).
+    size_t wanted(const std::vector<sources::StreamOption> &options, const std::string &current, const std::string &picked,
+                  const Remembered *item, const Remembered *series);
+
     // something is remembered that continuing() could find
     bool remembersAny(const Remembered *item, const Remembered *series);
 

@@ -15,6 +15,7 @@
 #include "m3u_service.h"
 #include "source_service.h"
 #include "stremio_account.h"
+#include "link_desk.h"
 #include "stremio_sync_policy.h"
 #include "stalker_service.h"
 #include "subtitle_check_service.h"
@@ -58,6 +59,14 @@ namespace ui {
 
 namespace torrent {
     class Engine;
+}
+
+namespace ui2 {
+    class Appear;
+    class SideMenu;
+    class Flight;
+    class Measure;
+    class PicturesAhead;
 }
 
 // state of the signed-in profile (source)
@@ -136,6 +145,21 @@ public:
     // and Downloads call it past the ends of their own tabs. False when the top page is no destination or at an end.
     bool stepDestination(int dir);
 
+    // every shape on its way to the screen: V7's have soft edges (ui2/smooth.h)
+    void draw(c2d::VertexArray *shape, const c2d::Transform &transform, c2d::Texture *texture) override;
+    void drawShape(c2d::VertexArray *shape, const c2d::Transform &transform, c2d::Texture *texture);
+
+    // V7's side menu over the page on top (Left at the page's edge, Up on Home)
+    void openSideMenu();
+
+    // every screen is built again, back in Settings (the interface's measurement ended)
+    void applyInterface();
+
+#ifdef PS4IPTV_ENGINEERING
+    // Settings > Advanced of an engineering build: ui2/measure.h
+    void startInterfaceMeasurement();
+#endif
+
     // onboarding, connect to the active profile, or the profile list
     Screen *firstScreen();
 
@@ -193,7 +217,11 @@ public:
 
     // a movie / series was added to / removed from Favorites: with the Stremio source signed in, its account's
     // library follows (no-op otherwise)
-    void favoriteChanged(iptv::ContentType type, const std::string &id, bool on);
+    // name and poster as the page showed them: the title need not be in any loaded list
+    void favoriteChanged(iptv::ContentType type, const std::string &id, bool on, const std::string &name,
+                         const std::string &poster);
+
+    linkdesk::Desk &downloadLinks() { return linkDesk; }
 
     M3uService &m3u() { return m3uService; }
 
@@ -258,6 +286,9 @@ public:
 
     void applyEnhancement();
 
+    // Settings > Internet speed, for the pictures and the lists (films take it at their next start)
+    void applyConnection();
+
     // NG21: Settings' audio processing and audio delay, now and for later files (Playback::setAudioOptions)
     void applyAudio();
 
@@ -316,9 +347,9 @@ public:
     // applies Settings > Language and rebuilds the screens, so every label is in the new language
     void applyLanguage(bool rebuildScreens);
 
-    // applies Settings > Appearance > Accent color; rebuildScreens: every screen is built again (colours are read
-    // when shapes are created), back in Settings > Appearance
-    void applyAccent(bool rebuildScreens);
+    // applies Settings > Appearance > Theme and Accent color; rebuildScreens: every screen is built again (colours are
+    // read when shapes are created), back in Settings > Appearance, or on the themes' page over it
+    void applyTheme(bool rebuildScreens, bool themesPage = false);
 
     // Settings > Language > Keyboard layout (physical keyboard); "auto" follows the UI language
     void applyKeyboardLayout();
@@ -409,7 +440,7 @@ private:
     bool dirty = true;
     double redrawAt = 0;
     double lastDraw = 0;
-    double nextClockTick = 0;   // the navigation clocks (ui::TopNav::setClocks)
+    double nextClockTick = 0;   // the navigation clocks (ui2::setClocks)
     bool forceContinuousRedraw = false;
     bool systemUiKnown = false, systemUiOn = false;   // NG17-FIX3: the last look (App::systemUiNow)
     bool systemUiNow(double t);
@@ -429,6 +460,27 @@ private:
     std::vector<std::function<void(const StremioSyncResult &)>> stremioSyncWaiters;
     CancelToken stremioSyncToken;
     bool stremioUnsignedLogged = false;
+    // the Stremio source's favorites no loaded list has are shown too (app/favorite_titles.h)
+    struct FavoriteTitles {
+        std::map<std::string, std::pair<std::string, std::string>> known;   // "m<id>" / "s<id>" -> name, poster (this run)
+        std::map<std::string, int> asked;       // their details, asked for when nothing here knows the name
+        std::string joined[2];                  // what joined which list last: never tried twice
+        unsigned vodSeen = 0, librarySeen = 0;
+        double at = 0;
+    } favoriteTitles;
+
+    void tickFavoriteTitles(double t);
+
+    // the address of a download from an add-on's direct link (app/link_desk.h): the add-ons are asked again
+    void tickDownloadLinks();
+
+    CancelToken downloadLinkToken;
+
+    template<typename T>
+    bool showFavorites(const iptv::ItemCatalog<T> &list, iptv::ContentType type);
+
+    std::pair<std::string, std::string> titleKnown(iptv::ContentType type, const std::string &id) const;
+
     void finishStremioSync(const std::string &sourceId, stremiosync::Reason reason,
                            const StremioAccount::SyncOutcome &o);
     SourceService sourceService;
@@ -442,6 +494,7 @@ private:
     SubtitleCheckService subtitleCheck{jobSystem, APP_DATA_DIR, [this](const std::string &m) { toast(m); }};
     ImageLoader imageLoader;
     std::unique_ptr<dl::CurlTransport> downloadTransport;
+    linkdesk::Desk linkDesk;            // before the manager: its worker asks here
     std::unique_ptr<dl::DownloadManager> downloadManager;
     std::unique_ptr<torrent::Engine> torrentEngine;
     Session currentSession;
@@ -461,7 +514,20 @@ private:
     double splashDrawnAt = 0;
 
     c2d::RectangleShape *screenLayer = nullptr;
-    c2d::RectangleShape *toastBox = nullptr;
+    ui2::Appear *toastBox = nullptr;
+    ui2::SideMenu *sideMenu = nullptr;
+    ui2::Flight *flight = nullptr;
+#ifdef PS4IPTV_ENGINEERING
+    std::unique_ptr<ui2::Measure> measurement;
+#endif
+    std::unique_ptr<ui2::PicturesAhead> picturesAhead;
+    double noConfirmUntil = 0;           // ui2::OpenGuard: a page just opened
+    double lastPress = 0;
+    bool menuInput(const InputEvent &e);      // true: the button was V7's, no page sees it
+    void showSideMenu(int focused);
+    void comeIn(Screen *page, const Screen *cause, int before);     // ui2/layer.h
+    void goFromMenu(int index);
+    void tickInterface(double t);
     ui::Label *toastText = nullptr;
     double toastUntil = 0;
 

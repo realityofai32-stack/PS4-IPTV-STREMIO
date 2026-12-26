@@ -6,6 +6,7 @@
 #define PS4IPTV_PLAYER_PLAYBACK_H
 
 #include <set>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -120,6 +121,10 @@ struct StreamInfo {
     bool ps4HardwareDecoder() const { return hwdec == MPV_HWDEC_PS4; }
 };
 
+namespace filmstream {
+    class Film;
+}
+
 class Playback {
 
 public:
@@ -201,6 +206,11 @@ public:
         std::function<void()> onLoaded;
         // NG28: more per-file mpv options ("name=value,..."; values without commas), after the start
         std::string extraLoadOptions;
+        // UI8A: an http(s) address is read by the app itself (network/film_stream.h) instead of FFmpeg: fewer
+        // connections, so it opens sooner. What it cannot read (a playlist, a server without ranges) is opened by
+        // FFmpeg right after, as before. Films and episodes only; never a provider's or a live stream's address
+        bool ownReader = false;
+        std::string fileName;      // what the source calls the file ("" = not said): how it is best begun
         bool diagnostic = false;   // measure fallback independently of earlier opens in this process
         bool allowDiagnosticDecoderSwitch = false;  // explicit diagnostic A/B trial
     };
@@ -465,6 +475,12 @@ private:
     // a failed network request that may not matter (request_failure.h)
     requestfailure::Watch requests;
 
+    // UI8A: the film the app reads itself (OpenOptions::ownReader)
+    void watchFilm();                       // its troubles, as the messages of FFmpeg's requests
+    bool openDirect(const char *why);       // once more, with FFmpeg; false: there is nothing to try
+    void closeFilm();
+    void httpFailed(int status, const std::string &text);
+
     void requestFailed(PlaybackError e, const std::string &message, const std::string &detail);
 
     void failWithRequest();
@@ -599,7 +615,8 @@ private:
     };
     std::vector<SubtitleBatch> subtitleBatches;
     uint64_t subtitleBatchSerial = 0;
-    static constexpr uint64_t REPLY_VF = 1, REPLY_SID = 2, REPLY_FRAMEDROP = 3, REPLY_BUFFER = 4;   // MPV_EVENT_SET_PROPERTY_REPLY userdata
+    static constexpr uint64_t REPLY_VF = 1, REPLY_SID = 2, REPLY_FRAMEDROP = 3, REPLY_BUFFER = 4,
+            REPLY_START = 5;   // MPV_EVENT_SET_PROPERTY_REPLY userdata
     bool subTextProbe = false;
     std::vector<std::string> subTexts;
     // NG19-FIX1: per field on HD too (full motion of 1080i50 / 1080i60), stepped down to per frame once when mpv drops
@@ -654,6 +671,10 @@ private:
     static constexpr double COLOUR_WAIT_MAX = 1.5, COLOUR_PENDING_MAX = 3.0, COLOUR_GPU_LOOK = 0.25,
                             COLOUR_JUDGE_MAX = 0.5,   // NG20-FIX2: a miss's source not complete: judged without it
                             COLOUR_HOLD_MAX = 1.0,    // NG22
+                            // UI3B: while the graphics processor's first checks run (gpu/warm_up.h). At 1.0 s 20 of the
+                            // UI3A console run's films started before they ended, some with missed pictures; they were
+                            // over by 1.5 s
+                            COLOUR_HOLD_CHECK_MAX = 2.0,
                             // NEXT2 §3: a picture made smaller waits for the smaller picture (the second VO setup:
                             // ~0.93 s after loading in the NEXT1FIX1 2160p24 run, at the 1.0 s edge)
                             COLOUR_HOLD_FIT_MAX = 2.5;
@@ -670,6 +691,11 @@ private:
     // it with, and per embedded text track how long it was on and how long a line of it was on screen
     std::string fileFormat;
     std::string customUserAgent;
+    std::string caFile;                     // UI8A
+    std::shared_ptr<filmstream::Film> film; // UI8A: the open file, when the app reads it itself
+    bool directNextOpen = false;
+    bool openingTold = false;
+    std::set<std::string> directOrigins;    // servers it could not read from in this run
     std::vector<std::string> customHeaders;   // "Name: value" (secrets: never logged)
     std::vector<subcheck::Watch> watched;
     void watchSubtitles(bool visible);

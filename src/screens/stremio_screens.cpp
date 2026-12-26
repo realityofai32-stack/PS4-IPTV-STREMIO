@@ -11,6 +11,8 @@
 #include "../platform/redact.h"
 #include "../ui/qr_code.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using namespace iptv;
 
@@ -75,10 +77,17 @@ namespace {
             panel->add(spinner);
             auto *l = ui::label(panel, text, theme::BODY, 110, 136, ui::Weight::Regular, theme::textSecondary());
             l->setMaxWidth(w - 170);
-            screens::hintBar(this, {{A::Back, tr("common.cancel")}});
+            below = app.top();              // as under a dialog: the page's hints give way, nothing is painted over it
+            ui::HintBar::cover(below, true);
+            screens::hintBar(this, {{A::Back, tr("common.cancel")}}, false);
         }
 
-        ~BusyScreen() override { token.cancel(); }
+        ~BusyScreen() override {
+            token.cancel();
+            ui::HintBar::cover(below, false);
+        }
+
+        const C2DObject *below = nullptr;
 
         const char *name() const override { return "stremio-busy"; }
 
@@ -186,8 +195,8 @@ namespace {
             ui::background(this);
             screens::header(this, tr("stremio.sign_in_phone"), tr("source.type_stremio_short"));
             // the code on white, at its own pixel size (sharp)
-            const float qx = theme::SAFE_X + 40;
-            const float qy = 230;
+            const float qx = theme::SAFE_X;
+            const float qy = 200.0f;
             qrFrame = ui::box(this, FloatRect(qx, qy, QR_SIDE + 40, QR_SIDE + 40), theme::qrPaper(),
                               theme::RADIUS_LARGE);
             qrImage = ui::box(qrFrame, FloatRect(20, 20, QR_SIDE, QR_SIDE), theme::qrPaper(), 0);
@@ -207,6 +216,8 @@ namespace {
                                  theme::textSecondary());
             s3->setMaxWidth(tw);
             s3->setMaxLines(3);
+            sweep = new ui2::Sweep(this, tx, 670, 420);
+            ui2::show(sweep, false);
             statusLabel = ui::label(this, "", theme::LABEL, tx, 700, ui::Weight::Regular, theme::textMuted());
             statusLabel->setMaxWidth(tw);
             statusLabel->setMaxLines(3);
@@ -226,6 +237,12 @@ namespace {
 
         void tick(double now) override {
             clock = now;
+            if (sweep != nullptr) {
+                ui2::show(sweep, !code.empty());
+                if (sweep->tick(now)) {
+                    redraw();
+                }
+            }
             if (code.empty()) {
                 if (qrWait->tick(now)) {
                     redraw();
@@ -358,6 +375,7 @@ namespace {
         std::shared_ptr<Texture> texture;
         CancelToken createToken;
         CancelToken readToken;
+        ui2::Sweep *sweep = nullptr;     // the phone is awaited
         std::string code;
         bool creating = false;
         bool reading = false;
@@ -375,13 +393,14 @@ namespace {
             app.stremio().open(sourceId);
             ui::background(this);
             screens::header(this, tr("stremio.manager_title"), tr("stremio.manager_subtitle"));
-            list = new ui::ListView(FloatRect(theme::SAFE_X, 220, 900, 720), 112, 16, this);
+            namespace M = ui2::manage;
+            list = new ui::ListView(FloatRect(M::X, M::Y, M::W, M::H), M::ROW, M::ROW_GAP, this);
             add(list);
-            detail = ui::box(this, FloatRect(1060, 220, 764, 720), theme::surface(), theme::RADIUS_LARGE);
-            detailTitle = ui::label(detail, "", theme::HEADING, 48, 44, ui::Weight::SemiBold);
-            detailTitle->setMaxWidth(668);
-            detailBody = ui::label(detail, "", theme::BODY, 48, 112, ui::Weight::Regular, theme::textSecondary());
-            detailBody->setMaxWidth(668);
+            detail = ui::box(this, FloatRect(M::INFO_X, M::INFO_Y, M::INFO_W, 740), theme::none(), 0);
+            detailTitle = ui::label(detail, "", theme::HEADING, 0, 0, ui::Weight::SemiBold, theme::textStrong());
+            detailTitle->setMaxWidth(M::INFO_W);
+            detailBody = ui::label(detail, "", theme::LABEL, 0, 62, ui::Weight::Regular, theme::textSecondary());
+            detailBody->setMaxWidth(M::INFO_W);
             detailBody->setMaxLines(13);
             hints = screens::hintBar(this, {});
             rebuild();
@@ -396,18 +415,22 @@ namespace {
         int count() override { return (int) entries.size(); }
 
         C2DObject *createRow(float w, float h) override {
-            auto *row = ui::box(nullptr, FloatRect(0, 0, w, h), theme::card(), theme::RADIUS);
-            auto *title = ui::label(row, "", theme::HEADING, 36, 18, ui::Weight::SemiBold);
-            title->setMaxWidth(w - 220);
-            auto *sub = ui::label(row, "", theme::LABEL, 36, 64, ui::Weight::Regular, theme::textSecondary());
-            sub->setMaxWidth(w - 72);
-            auto *badge = ui::label(row, "", theme::LABEL, 0, 22, ui::Weight::SemiBold, theme::success());
-            badge->setAlign(ui::Align::Right, w - 36);
-            rows.push_back({row, title, sub, badge});
-            return row;
+            return new ui2::ManageRow(w, h);
         }
 
         void bindRow(C2DObject *obj, int index, bool, bool focused) override {
+            if (index < (int) entries.size()) {
+                const Entry &e = entries[(size_t) index];
+                auto *row = static_cast<ui2::ManageRow *>(obj);
+                std::string name = e.title.compare(0, 3, "+  ") == 0 ? e.title.substr(3) : e.title;
+                row->set(ui::Pict::None, name, e.sub, e.badge, focused);
+                if (e.kind == Kind::Addon) {
+                    row->setStateColor(e.badgeWarning ? theme::warning() : theme::success());
+                } else if (!focused) {
+                    row->setNameColor(theme::accentText());
+                }
+                return;
+            }
             for (auto &r: rows) {
                 if (r.bg != obj || index >= (int) entries.size()) {
                     continue;

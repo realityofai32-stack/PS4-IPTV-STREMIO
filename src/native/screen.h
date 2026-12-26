@@ -43,6 +43,7 @@ namespace native {
         uint64_t missed = 0;                // vertical blanks that passed while a picture was due and not yet made
         uint64_t roomWaits = 0;             // passes that had to wait for the picture before the last one to be shown
         uint64_t caughtUp = 0;              // NATIVE5: late video pictures left out after a full queue (catchUp)
+        uint64_t steadied = 0;              // UI10: pictures close to a refresh, kept in their rhythm (steady.h)
         double roomWaitMs = 0, settleMs = 0;
         uint64_t gpuSamples = 0;
         double gpuTotalMs = 0, gpuWorstMs = 0, waitTotalMs = 0, waitWorstMs = 0;

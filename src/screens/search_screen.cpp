@@ -4,7 +4,7 @@
 // Top: the query in a full-width field. Left: a compact on-screen keyboard (typing searches as you go, 200 ms
 // after the last key). Right, owning the rest of the screen: All / Movies / Series / Live TV filters with their
 // counts (L2 / R2; L1 / R1 are the navigation's, NEXT2 §5), the result count and the results with their type and poster / logo; before the first query
-// a short left-aligned instruction sits where the results will be. Geometry: ui/layout.h (layout::search). Opening Search loads the Movies / Series catalogs lazily
+// a short left-aligned instruction sits where the results will be. Geometry: ui2/geometry.h. Opening Search loads the Movies / Series catalogs lazily
 // (saved copy first) when needed; results appear as each catalog becomes ready.
 //
 // Playlist (M3U) sources only have Live TV: the filters are All / Live TV. Search covers the source that is
@@ -24,6 +24,8 @@
 #include "../iptv/episode_query.h"
 #include "../ui/keyboard_model.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using namespace iptv;
 
@@ -33,10 +35,6 @@ namespace {
     const size_t MOVIE_LIMIT = 400;
     const size_t SERIES_LIMIT = 200;
     const size_t LIVE_LIMIT = 200;
-
-    namespace L = layout::search;
-
-    const float CHIP_GAP = 12;
 
     const char *FILTER_KEYS[] = {"search.filter_all", "home.movies", "home.series", "home.live_tv"};
 
@@ -57,6 +55,7 @@ namespace {
     class SearchScreen : public Screen, public ui::ListView::Adapter {
     public:
         int navSection() const override { return (int) screens::Section::Search; }   // NEXT1-FIX1
+        bool atLeftEdge() const override { return zone == 0 && keyboard.focusCol() == 0; }
         SearchScreen(App &a, int initialFilter) : Screen(a), keyboard("", 120, KeyboardModel::Layout::Search),
                                                   filter(initialFilter < 0 || initialFilter > 3 ? 0 : initialFilter) {
             playlist = app.session().profile.isPlaylist();
@@ -66,57 +65,7 @@ namespace {
             }
             liveGen = app.session().liveGeneration;
             ui::background(this);
-            ui::Label *title = screens::header(this, tr("home.search"), "", screens::Section::Search);
-            context = new screens::HeaderContext(this, title);
-
-            // query: one wide field over the keyboard and the results
-            field = ui::box(this, FloatRect(theme::SAFE_X, L::FIELD_Y, theme::CONTENT_W, L::FIELD_H), theme::surface(),
-                            theme::RADIUS);
-            field->setOutlineColor(theme::divider());   // where typing goes; the light stays on the focused key
-            auto *icon = new ui::IconButton(ui::Icon::Search, 52);
-            icon->setPosition(16, (L::FIELD_H - 52) / 2);
-            field->add(icon);
-            queryText = ui::label(field, "", theme::HEADING, 84, ui::Label::centerOffset(theme::HEADING, L::FIELD_H));
-            queryText->setMaxWidth(theme::CONTENT_W - 84 - 32);
-            const auto &rows = keyboard.rows();
-            for (int r = 0; r < (int) rows.size(); r++) {
-                std::vector<KeyView> line;
-                for (int c = 0; c < (int) rows[(size_t) r].size(); c++) {
-                    const Key &k = rows[(size_t) r][(size_t) c];
-                    float x = L::KEYS_X + (float) keyboard.keyStart(r, c) * (L::KEY_UNIT + L::KEY_GAP);
-                    float w = (float) k.span * L::KEY_UNIT + (float) (k.span - 1) * L::KEY_GAP;
-                    KeyView v;
-                    v.bg = ui::box(this, FloatRect(x, L::KEYS_Y + (float) r * (L::KEY_H + L::KEY_GAP), w, L::KEY_H),
-                                   theme::surfaceElevated(), theme::RADIUS_SMALL);
-                    bool special = k.action != KeyAction::Char;
-                    unsigned size = special ? theme::CAPTION : theme::BODY;
-                    v.label = ui::label(v.bg, keyboard.label(k), size, 0, ui::Label::centerOffset(size, L::KEY_H),
-                                        ui::Weight::SemiBold);
-                    v.label->setAlign(ui::Align::Center, w);
-                    v.label->setMaxWidth(w - 8);
-                    line.push_back(v);
-                }
-                keys.push_back(line);
-            }
-
-            // filters + results
-            for (int i = 0; i < 4; i++) {
-                chips[i] = new ui::Chip(tr(FILTER_KEYS[i]), L::RESULTS_X, L::CHIPS_Y, 0, L::CHIP_H);
-                bool has = std::find(filters.begin(), filters.end(), i) != filters.end();
-                chips[i]->setVisibility(has ? Visibility::Visible : Visibility::Hidden);
-                add(chips[i]);
-            }
-            summary = ui::label(this, "", theme::LABEL, L::RESULTS_X, L::SUMMARY_Y, ui::Weight::Regular,
-                                theme::textSecondary());
-            summary->setMaxWidth(L::RESULTS_W);
-            list = new ui::ListView(FloatRect(L::RESULTS_X, L::LIST_Y, L::RESULTS_W, L::LIST_H), L::ROW_H, L::ROW_GAP, this);
-            add(list);
-            empty = new ui::EmptyState(FloatRect(L::RESULTS_X, L::LIST_Y + 8, ui::ListView::rowWidth(L::RESULTS_W), 400),
-                                       true);
-            add(empty);
-            hints = screens::hintBar(this, {});
-            list->setFocused(false);
-            refresh();
+            build();
         }
 
         ~SearchScreen() override {
@@ -199,20 +148,14 @@ namespace {
 
         C2DObject *createRow(float w, float h) override {
             Row r;
-            r.bg = new ui::RowFrame(w, h, 0);
-            r.poster = new ui::PosterView(FloatRect(20, (h - 84) / 2, 56, 84), 14);
-            r.poster->setCornersRadius(theme::RADIUS_SMALL);
-            r.bg->add(r.poster);
-            r.logo = new ui::LogoView(FloatRect(16, (h - 54) / 2, 96, 54), 22, 4, 1.25f);
-            r.logo->setCornersRadius(theme::RADIUS_SMALL);
+            r.bg = new ui::RowFrame(w, h);
+            r.tile = new ui2::Tile(r.bg, FloatRect(ui2::ROW_TEXT_X, 8, 67, 100), theme::CAPTION - 4);
+            r.logo = new ui::LogoView(FloatRect(40, (h - 64) / 2, 112, 64), 26, 6, 1.25f);
             r.bg->add(r.logo);
-            const float x = 136;
-            r.title = ui::label(r.bg, "", theme::BODY, x, ui::Label::centerOffset(theme::BODY, h) - 16,
-                                ui::Weight::SemiBold);
-            r.title->setMaxWidth(w - x - 24);
-            r.meta = ui::label(r.bg, "", theme::LABEL, x, ui::Label::centerOffset(theme::LABEL, h) + 18,
-                               ui::Weight::Regular, theme::textSecondary());
-            r.meta->setMaxWidth(w - x - 24);
+            r.title = ui::label(r.bg, "", theme::HEADING, 132, 20, ui::Weight::SemiBold);
+            r.title->setMaxWidth(w - 132 - 40);
+            r.meta = ui::label(r.bg, "", theme::LABEL, 132, 67, ui::Weight::Regular, theme::textSecondary());
+            r.meta->setMaxWidth(w - 132 - 40);
             rows.push_back(r);
             return r.bg;
         }
@@ -226,20 +169,22 @@ namespace {
                 r.bg->setState(focused);
                 r.title->setColor(focused ? theme::textStrong() : theme::textPrimary());
                 bool live = res.type == ContentType::Live;
-                r.poster->setVisibility(live ? Visibility::Hidden : Visibility::Visible);
+                ui2::show(r.tile, !live);
+                r.tile->setDim(!focused);
                 r.logo->setVisibility(live ? Visibility::Visible : Visibility::Hidden);
                 std::string sep = " \xC2\xB7 ";
                 if (live) {
                     const LiveChannel &c = app.session().live.channels()[(size_t) res.index];
                     std::shared_ptr<ImageSet> img = app.images().get(ImageKind::Logo, c.icon);
                     r.logo->set(c.name, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
+                    ui2::logoGround(r.logo, img);
                     r.title->setText(c.name);
                     std::string category = categoryName(c.categoryId);
                     r.meta->setText(category.empty() ? tr("home.kind_live") : tr("home.kind_live") + sep + category);
                 } else if (res.type == ContentType::Movie) {
                     const Movie &m = movieOf(res);
                     std::shared_ptr<ImageSet> img = app.images().get(ImageKind::Poster, m.icon);
-                    r.poster->set(m.title, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
+                    r.tile->set(m.title, img);
                     r.title->setText(m.title);
                     std::string meta = tr("home.kind_movie");
                     if (m.year > 0) {
@@ -256,7 +201,7 @@ namespace {
                 } else {
                     const Series &se = seriesOf(res);
                     std::shared_ptr<ImageSet> img = app.images().get(ImageKind::Poster, se.cover);
-                    r.poster->set(se.title, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
+                    r.tile->set(se.title, img);
                     r.title->setText(res.season > 0 ? se.title + sep + (res.episode > 0 ? fmt::episodeCode(res.season, res.episode)
                                                                                          : tr("detail.season_number", {std::to_string(res.season)}))
                                                     : se.title);
@@ -341,6 +286,112 @@ namespace {
         }
 
     private:
+        void build() {
+            namespace N = ui2::search;
+            if (!playlist && !app.session().profile.hasLive()) {
+                filters = {0, 1, 2};          // no Live TV in this source
+                filter = filter == 3 ? 0 : filter;
+            }
+            screens::header(this, tr("home.search"), "", screens::Section::Search);
+            field = ui::box(this, FloatRect(N::X, N::FIELD_Y, N::FIELD_W, N::FIELD_H), theme::none(), 0);
+            fieldLine = ui::box(field, FloatRect(0, N::FIELD_H - 2, N::FIELD_W, 2), theme::divider(), 0);
+            queryText = ui::label(field, "", theme::HEADING, 0, 14, ui::Weight::SemiBold);
+            queryText->setMaxWidth(N::FIELD_W - 20);
+            const auto &rows = keyboard.rows();
+            for (int r = 0; r < (int) rows.size(); r++) {
+                std::vector<KeyView> line;
+                for (int c = 0; c < (int) rows[(size_t) r].size(); c++) {
+                    const Key &k = rows[(size_t) r][(size_t) c];
+                    const float w = (float) k.span * (N::KEY_UNIT + N::KEY_GAP) - N::KEY_GAP;
+                    const unsigned size = k.action != KeyAction::Char ? theme::CAPTION : theme::BODY;
+                    KeyView v;
+                    v.bg = ui::box(this, FloatRect(N::X + (float) keyboard.keyStart(r, c) * (N::KEY_UNIT + N::KEY_GAP),
+                                                   N::KEYS_Y + (float) r * (N::KEY_H + N::KEY_GAP), w, N::KEY_H), theme::surfaceElevated(), theme::corner());
+                    v.label = ui::label(v.bg, keyboard.label(k), size, 0, ui::Label::centerOffset(size, N::KEY_H), ui::Weight::SemiBold);
+                    v.label->setAlign(ui::Align::Center, w);
+                    if (v.label->width() > w - 10) {
+                        v.label->setCharSize(theme::CAPTION - 4);
+                        v.label->setPosition(0, ui::Label::centerOffset(theme::CAPTION - 4, N::KEY_H));
+                    }
+                    v.label->setMaxWidth(w - 4);
+                    line.push_back(v);
+                }
+                keys.push_back(line);
+            }
+            help = ui::label(this, "", theme::LABEL, N::X, N::HELP_Y, ui::Weight::Regular, theme::textMuted());
+            help->setMaxWidth(N::HELP_W);
+            help->setMaxLines(6);
+            tabsLine = new ui2::Tabs(this, N::TABS_X, N::TABS_Y);
+            intro = ui::label(this, "", theme::BODY, N::TABS_X, N::TABS_Y, ui::Weight::Regular, theme::textSecondary());
+            intro->setMaxWidth(layout::SAFE_RIGHT - N::TABS_X);
+            intro->setMaxLines(3);
+            list = new ui::ListView(FloatRect(N::LIST_X, N::LIST_Y, N::LIST_W, N::LIST_H), N::ROW, N::ROW_GAP, this);
+            add(list);
+            empty = new ui::EmptyState(FloatRect(N::TABS_X, 260, layout::SAFE_RIGHT - N::TABS_X, 300));
+            empty->setIcon(ui::Pict::Search);
+            add(empty);
+            hints = screens::hintBar(this, {});
+            list->setFocused(false);
+            refresh();
+        }
+
+        void refresh() {
+            const std::string &q = keyboard.text();
+            const bool searched = !search::normalize(lastQuery).empty();
+            queryText->setText(q.empty() ? tr(playlist || app.session().profile.hasLive() ? "search.placeholder" : "ui2.search_title") : q + (zone == 0 ? "|" : ""));
+            queryText->setColor(q.empty() ? theme::textMuted() : theme::textStrong());
+            fieldLine->setFillColor(zone == 0 ? theme::accent() : theme::divider());
+            const auto &rows = keyboard.rows();
+            for (int r = 0; r < (int) rows.size(); r++) {
+                for (int c = 0; c < (int) rows[(size_t) r].size(); c++) {
+                    const KeyView &v = keys[(size_t) r][(size_t) c];
+                    const bool on = zone == 0 && r == keyboard.focusRow() && c == keyboard.focusCol();
+                    v.bg->setFillColor(on ? theme::plate() : theme::surfaceElevated());
+                    v.label->setColor(on ? theme::textOnLight() : zone == 0 ? theme::textPrimary() : theme::textMuted());
+                }
+            }
+            const SectionStatus &ms = app.vod().movieStatus(), &ss = app.vod().seriesStatus();
+            const bool loading = !playlist && (ms.status == CatalogStatus::Loading || ss.status == CatalogStatus::Loading
+                                               || ms.status == CatalogStatus::NotLoaded || ss.status == CatalogStatus::NotLoaded);
+            // left, under the keys: what is searched, and how; right: the results or why there are none
+            const std::string dot = "  \xC2\xB7  ", how = tr("search.intro");
+            const size_t cut = how.find('\n');
+            const bool live = playlist || app.session().profile.hasLive();
+            std::string where = app.session().liveLoaded ? tr("search.channels.count", {countText((int) app.session().live.providerCount())})
+                                                         : tr("search.channels.unavailable");
+            if (!playlist) {
+                where = sectionState(ms, app.vod().movies().size(), "search.movies") + dot
+                        + sectionState(ss, app.vod().series().size(), "search.series") + (live ? dot + where : "");
+            }
+            const std::string busy = searched && (remoteBusy || remoteDueAt > 0) ? "\n" + tr("search.asking_addons") : "";
+            const std::string best = searched && (int) shown.size() < totals[filter] ? "\n" + tr("search.best_shown", {countText((int) shown.size())}) : "";
+            help->setText((searched || cut == std::string::npos ? "" : how.substr(cut + 1) + "\n") + tr("search.searching", {where}) + best + busy);
+            intro->setText(searched ? "" : live ? how.substr(0, cut) : tr("ui2.search_titles"));
+            ui2::show(tabsLine, searched);
+            if (searched) {
+                std::vector<ui2::Tabs::Tab> tabs;
+                int at = 0;
+                for (int f: filters) {
+                    at = f == filter ? (int) tabs.size() : at;
+                    tabs.push_back({tr(FILTER_KEYS[f]), countText(totals[f]), totals[f] == 0});
+                }
+                tabsLine->set(tabs, at);
+            }
+            if (searched && shown.empty()) {
+                empty->set(filter != 0 && totals[0] > 0 ? tr("search.no_results_in", {lastQuery, tr(FILTER_KEYS[filter])})
+                                                        : tr("search.no_results", {lastQuery}),
+                           loading ? tr("search.still_loading") : tr("empty.search_none_hint"));
+            } else {
+                empty->set("", "");
+            }
+            list->reload();
+            if (zone == 0) {
+                hints->setHints({{A::Type, tr("keyboard.hint_type")}, {A::TextBackspace, tr("common.delete")},
+                                 {A::TextSpace, tr("keyboard.hint_space")}, {A::Back, tr("common.back")}});
+            } else {
+                hints->setHints({{A::Confirm, tr("common.open")}, {A::Back, tr("search.keyboard")}});
+            }
+        }
         struct KeyView {
             RectangleShape *bg;
             ui::Label *label;
@@ -348,10 +399,10 @@ namespace {
 
         struct Row {
             ui::RowFrame *bg;
-            ui::PosterView *poster;
             ui::LogoView *logo;
             ui::Label *title;
             ui::Label *meta;
+            ui2::Tile *tile = nullptr;
         };
 
         void keyboardInput(const InputEvent &e) {
@@ -398,7 +449,7 @@ namespace {
                 default:
                     return;
             }
-            refreshKeys();
+            refresh();
         }
 
         void resultsInput(const InputEvent &e) {
@@ -661,94 +712,10 @@ namespace {
             }
         }
 
-        void refreshKeys() {
-            const auto &rows = keyboard.rows();
-            for (int r = 0; r < (int) rows.size(); r++) {
-                for (int c = 0; c < (int) rows[(size_t) r].size(); c++) {
-                    const Key &k = rows[(size_t) r][(size_t) c];
-                    KeyView &v = keys[(size_t) r][(size_t) c];
-                    bool focused = zone == 0 && r == keyboard.focusRow() && c == keyboard.focusCol();
-                    // while the results have focus the keyboard steps back: flat keys, muted letters
-                    bool typing = zone == 0;
-                    v.bg->setFillColor(focused ? theme::accent() : !typing ? theme::surface()
-                                                                 : k.action == KeyAction::Ok ? theme::accentMuted()
-                                                                 : k.action == KeyAction::Char ? theme::surfaceElevated()
-                                                                 : theme::cardHover());
-                    v.bg->setOutlineThickness(0);
-                    v.label->setColor(focused ? theme::onAccent() : typing ? theme::textPrimary() : theme::textMuted());
-                }
-            }
-        }
-
-        void refresh() {
-            const std::string &q = keyboard.text();
-            queryText->setText(q.empty() ? tr("search.placeholder") : q + (zone == 0 ? "|" : ""));
-            queryText->setColor(q.empty() ? theme::textMuted() : theme::textPrimary());
-            field->setOutlineThickness(zone == 0 ? theme::ROW_FOCUS_BORDER : 0);
-            refreshKeys();
-
-            bool searched = !search::normalize(lastQuery).empty();
-            // chips fitted to their text, in the order this source has them
-            float cx = L::RESULTS_X - ui::Chip::PAD;   // the first tab's text starts at the column's edge
-            for (int f: filters) {
-                chips[f]->setText(searched ? tr(FILTER_KEYS[f]) + "  " + countText(totals[f]) : tr(FILTER_KEYS[f]));
-                chips[f]->setState(f == filter, false);
-                chips[f]->setPosition(cx, L::CHIPS_Y);
-                cx += chips[f]->width() + CHIP_GAP;
-            }
-            int n = searched ? totals[filter] : 0;
-            if (!searched) {
-                summary->setText("");
-            } else {
-                std::string text = filter == 0 ? tr(n == 1 ? "search.summary.one" : "search.summary.other", {countText(n), lastQuery})
-                                               : tr(n == 1 ? "search.summary_in.one" : "search.summary_in.other",
-                                                    {countText(n), lastQuery, tr(FILTER_KEYS[filter])});
-                if ((int) shown.size() < n) {
-                    text += "  " + tr("search.best_shown", {countText((int) shown.size())});
-                }
-                if (remoteBusy || remoteDueAt > 0) {
-                    text += "  " + tr("search.asking_addons");
-                }
-                summary->setText(text);
-            }
-            const SectionStatus &ms = app.vod().movieStatus();
-            const SectionStatus &ss = app.vod().seriesStatus();
-            bool loading = !playlist && (ms.status == CatalogStatus::Loading || ss.status == CatalogStatus::Loading
-                                         || ms.status == CatalogStatus::NotLoaded || ss.status == CatalogStatus::NotLoaded);
-            if (!searched) {
-                empty->set(tr("empty.search_intro_title"), tr("search.intro"));
-            } else if (shown.empty()) {
-                empty->set(filter != 0 && totals[0] > 0 ? tr("search.no_results_in", {lastQuery, tr(FILTER_KEYS[filter])})
-                                                        : tr("search.no_results", {lastQuery}),
-                           loading ? tr("search.still_loading") : tr("empty.search_none_hint"));
-            } else {
-                empty->set("", "");
-            }
-            std::string sep = "   \xC2\xB7   ";
-            std::string channels = app.session().liveLoaded
-                                   ? tr("search.channels.count", {countText((int) app.session().live.providerCount())})
-                                   : tr("search.channels.unavailable");
-            // what is searched, on the header line
-            if (playlist) {
-                context->set("", tr("search.searching", {channels}));
-            } else {
-                context->set("", tr("search.searching", {sectionState(ms, app.vod().movies().size(), "search.movies") + sep
-                                + sectionState(ss, app.vod().series().size(), "search.series") + sep + channels}));
-            }
-            list->reload();
-            if (zone == 0) {
-                // the essentials (Right at the keyboard's edge and Cross on OK go to the results). NEXT2 §5: the
-                // filters on L2 / R2, the navigation on L1 / R1
-                hints->setHints({{A::Type, tr("keyboard.hint_type")}, {A::TextBackspace, tr("common.delete")},
-                                 {A::TextSpace, tr("keyboard.hint_space")}, {A::Page, tr("search.filter")},
-                                 {A::Tabs, tr("nav.sections")}, {A::Back, tr("common.back")}});
-            } else {
-                hints->setHints({{A::Confirm, tr("common.open")}, {A::Page, tr("search.filter")},
-                                 {A::Tabs, tr("nav.sections")}, {A::Back, tr("search.keyboard")}});
-            }
-        }
-
         KeyboardModel keyboard;
+        ui2::Tabs *tabsLine = nullptr;
+        RectangleShape *fieldLine = nullptr;
+        ui::Label *help = nullptr, *intro = nullptr;
         // Stremio add-ons' search
         std::vector<Movie> remoteMovies;
         std::vector<Series> remoteSeries;
@@ -774,9 +741,6 @@ namespace {
         RectangleShape *field;
         ui::Label *queryText;
         std::vector<std::vector<KeyView>> keys;
-        screens::HeaderContext *context;
-        ui::Chip *chips[4];
-        ui::Label *summary;
         ui::ListView *list;
         ui::EmptyState *empty;
         ui::HintBar *hints;

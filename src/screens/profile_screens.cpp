@@ -13,91 +13,14 @@
 #include "../platform/log.h"
 #include "../storage/catalog_cache.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using namespace iptv;
 
 namespace {
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
-    class OnboardingScreen : public Screen {
-    public:
-        explicit OnboardingScreen(App &a) : Screen(a) {
-            ui::background(this);
-            auto *glow = new ui::Backdrop(FloatRect(theme::SCREEN_W / 2, 0, theme::SCREEN_W / 2, theme::SCREEN_H), 0, 0);
-            add(glow);
-            float cx = theme::SCREEN_W / 2;
-            // the full lockup: [V7 monogram] V7 Player, then the tagline
-            auto *brand = new ui::Brand(tr("app.name"), 96, theme::DISPLAY);
-            brand->setPosition(std::round(cx - brand->getSize().x / 2), 210);
-            add(brand);
-            // NG25: the edition, in the brand's own line (a proper name, the same in every language)
-            const std::string mark = edition::CURRENT == edition::Kind::Premium ? "PREMIUM" : "LITE";   // i18n-exempt: edition names
-            auto *tag = ui::label(this, mark + "  \xC2\xB7  " + tr("app.tagline"), theme::LABEL, 0, 330, ui::Weight::Regular,
-                                  theme::textMuted());
-            tag->setAlign(ui::Align::Center, theme::SCREEN_W);
-            auto *t = ui::label(this, tr("onboarding.welcome"), theme::TITLE, 0, 420, ui::Weight::SemiBold);
-            t->setAlign(ui::Align::Center, theme::SCREEN_W);
-            auto *s = ui::label(this, tr("onboarding.text"), theme::BODY, 0, 490,
-                                ui::Weight::Regular, theme::textSecondary());
-            s->setMaxWidth(980);
-            s->setMaxLines(3);
-            s->setAlign(ui::Align::Center, theme::SCREEN_W);
-            // downloads stay playable when every profile was deleted: they are reachable from here too; Local Media
-            // needs no source at all
-            hasDownloads = !app.downloads().items().empty();
-            buttonCount = hasDownloads ? 3 : 2;
-            float bw = 420;
-            float gap = 24;
-            float bx = cx - (buttonCount * bw + (buttonCount - 1) * gap) / 2;
-            button = new ui::Button(tr("onboarding.add_source"), FloatRect(bx, 640, bw, 88), true);
-            add(button);
-            localButton = new ui::Button(tr("home.local_media"), FloatRect(bx + bw + gap, 640, bw, 88));
-            add(localButton);
-            downloadsButton = new ui::Button(tr("home.downloads"), FloatRect(bx + 2 * (bw + gap), 640, bw, 88));
-            downloadsButton->setVisibility(hasDownloads ? Visibility::Visible : Visibility::Hidden);
-            add(downloadsButton);
-            screens::hintBar(this, {{A::Confirm, tr("common.select")}, {A::Back, tr("common.exit")}});
-            refresh();
-        }
-
-        const char *name() const override { return "onboarding"; }
-
-        void handleInput(const InputEvent &e) override {
-            if (e.button == PadButton::Left || e.button == PadButton::Right) {
-                focus = e.button == PadButton::Right ? std::min(buttonCount - 1, focus + 1) : std::max(0, focus - 1);
-                refresh();
-            } else if (e.button == PadButton::Cross && !e.repeat) {
-                if (focus == 2) {
-                    app.push(screens::makeDownloads(app));
-                } else if (focus == 1) {
-                    app.push(screens::makeLocalMedia(app));
-                } else {
-                    app.push(screens::makeSourceChooser(app));
-                }
-            } else if (e.button == PadButton::Circle) {
-                app.push(screens::makeDialog(app, tr("app.exit_title"), "", {tr("common.cancel"), tr("common.exit")},
-                                             [this](int c) {
-                                                 if (c == 1) {
-                                                     app.quit();
-                                                 }
-                                             }));
-            }
-        }
-
-    private:
-        void refresh() {
-            button->setFocused(focus == 0);
-            localButton->setFocused(focus == 1);
-            downloadsButton->setFocused(focus == 2);
-        }
-
-        ui::Button *button;
-        ui::Button *localButton;
-        ui::Button *downloadsButton;
-        int buttonCount = 2;
-        bool hasDownloads = false;
-        int focus = 0;
-    };
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
     class ProfilesScreen : public Screen, public ui::ListView::Adapter {
@@ -105,14 +28,15 @@ namespace {
         explicit ProfilesScreen(App &a) : Screen(a) {
             ui::background(this);
             screens::header(this, tr("profiles.title"), tr("profiles.subtitle"));
-            list = new ui::ListView(FloatRect(theme::SAFE_X, 220, 900, 720), 112, 16, this);
+            namespace M = ui2::manage;
+            list = new ui::ListView(FloatRect(M::X, M::Y, M::W, M::H), M::ROW, M::ROW_GAP, this);
             add(list);
-            detail = ui::box(this, FloatRect(1060, 220, 764, 720), theme::surface(), theme::RADIUS_LARGE);
-            detailTitle = ui::label(detail, "", theme::HEADING, 48, 44, ui::Weight::SemiBold);
-            detailTitle->setMaxWidth(668);
-            detailBody = ui::label(detail, "", theme::BODY, 48, 112, ui::Weight::Regular, theme::textSecondary());
-            detailBody->setMaxWidth(668);
-            detailBody->setMaxLines(12);
+            detail = ui::box(this, FloatRect(M::INFO_X, M::INFO_Y, M::INFO_W, 740), theme::none(), 0);
+            detailTitle = ui::label(detail, "", theme::HEADING, 0, 0, ui::Weight::SemiBold, theme::textStrong());
+            detailTitle->setMaxWidth(M::INFO_W);
+            detailBody = ui::label(detail, "", theme::LABEL, 0, 62, ui::Weight::Regular, theme::textSecondary());
+            detailBody->setMaxWidth(M::INFO_W);
+            detailBody->setMaxLines(22);
             hints = screens::hintBar(this, {});
             refresh();
         }
@@ -132,42 +56,11 @@ namespace {
         int count() override { return (int) app.profiles().profiles().size() + 1; }
 
         C2DObject *createRow(float w, float h) override {
-            auto *row = ui::box(nullptr, FloatRect(0, 0, w, h), theme::card(), theme::RADIUS);
-            auto *title = ui::label(row, "", theme::HEADING, 36, 18, ui::Weight::SemiBold);
-            title->setMaxWidth(w - 220);
-            auto *sub = ui::label(row, "", theme::LABEL, 36, 64, ui::Weight::Regular, theme::textSecondary());
-            sub->setMaxWidth(w - 72);
-            auto *badge = ui::label(row, "", theme::LABEL, 0, 22, ui::Weight::SemiBold, theme::success());
-            badge->setAlign(ui::Align::Right, w - 36);
-            rows.push_back({row, title, sub, badge});
-            return row;
+            return new ui2::ManageRow(w, h);
         }
 
         void bindRow(C2DObject *obj, int index, bool selected, bool focused) override {
-            for (auto &r: rows) {
-                if (r.bg != obj) {
-                    continue;
-                }
-                const auto &profiles = app.profiles().profiles();
-                bool add = index >= (int) profiles.size();
-                r.bg->setFillColor(focused ? theme::cardHover() : theme::card());
-                r.bg->setOutlineColor(theme::accent());
-                r.bg->setOutlineThickness(focused ? theme::FOCUS_BORDER : 0);
-                (void) selected;
-                if (add) {
-                    r.title->setText("+  " + tr("profiles.add"));
-                    r.title->setColor(theme::accentText());
-                    r.sub->setText(tr("profiles.add_sub"));
-                    r.badge->setText("");
-                } else {
-                    const Profile &p = profiles[(size_t) index];
-                    r.title->setText(p.name);
-                    r.title->setColor(theme::textPrimary());
-                    r.sub->setText(subtitleOf(p));
-                    bool active = p.id == app.profiles().activeId();
-                    r.badge->setText(active ? tr("profiles.active_badge") : "");
-                }
-            }
+            bindNew(static_cast<ui2::ManageRow *>(obj), index, focused);
         }
 
         void handleInput(const InputEvent &e) override {
@@ -229,6 +122,22 @@ namespace {
         }
 
     private:
+        void bindNew(ui2::ManageRow *row, int index, bool focused) {
+            const auto &profiles = app.profiles().profiles();
+            if (index >= (int) profiles.size()) {
+                row->set(ui::Pict::Plus, tr("profiles.add"), tr("profiles.add_sub"), "", focused);
+                return;
+            }
+            const Profile &p = profiles[(size_t) index];
+            const bool active = p.id == app.profiles().activeId();
+            std::string text = subtitleOf(p);
+            if (!p.isPlaylist()) {       // a source without an address has no empty part between the separators
+                const std::string host = screens::hostOf(p.server), dot = "  \xC2\xB7  ";
+                text = screens::sourceTypeName(p.type) + (host.empty() ? "" : dot + host) + (p.lastStatus.empty() ? "" : dot + p.lastStatus);
+            }
+            row->set(ui2::sourceIcon(p.type), p.name, text, active ? tr("profiles.active_badge") : "", focused);
+            row->setStateColor(theme::accentText());
+        }
         struct Row {
             RectangleShape *bg;
             ui::Label *title;
@@ -462,7 +371,7 @@ namespace {
                                                  : media ? MEDIA_CAPTIONS : XTREAM_CAPTIONS;
             fieldCount = portal ? 3 : addon ? 2 : 4;
             for (int i = 0; i < fieldCount; i++) {
-                fields[i] = new screens::FieldRow(FloatRect(theme::SAFE_X, 230 + (float) i * 104, 1000, 88),
+                fields[i] = new screens::FieldRow(FloatRect(theme::SAFE_X, (176.0f + (float) i * 124), 1100.0f, 104.0f),
                                                   tr(captions[i]));
                 add(fields[i]);
             }
@@ -470,15 +379,18 @@ namespace {
             float x = theme::SAFE_X;
             for (int i = 0; i < 3; i++) {
                 float w = i == 2 ? 220.0f : 340.0f;
-                float by = 230 + (float) fieldCount * 104 + 44;   // under the last field (2: 482, 3: 586, 4: 690)
-                buttons[i] = new ui::Button(tr(labels[i]), FloatRect(x, by, w, 84), i == 1);
+                float by = (200 + (float) fieldCount * 124);   // under the last field (2: 482, 3: 586, 4: 690)
+                buttons[i] = new ui::Button(tr(labels[i]), FloatRect(x, by, w, 68.0f));
+                buttons[i]->fitWidth(160, 420);
+                w = buttons[i]->getSize().x - 12;      // 12 between them
                 add(buttons[i]);
                 x += w + 24;
             }
-            status = ui::box(this, FloatRect(1160, 230, 664, 544), theme::surface(), theme::RADIUS);
+            status = ui::box(this, FloatRect((1290.0f - 40), (176.0f - 36), 664, 544),
+                              theme::none(), theme::RADIUS);
             statusTitle = ui::label(status, tr("profile.connection"), theme::HEADING, 40, 36, ui::Weight::SemiBold);
             statusBody = ui::label(status, "", theme::BODY, 40, 100, ui::Weight::Regular, theme::textSecondary());
-            statusBody->setMaxWidth(584);
+            statusBody->setMaxWidth(534.0f);
             statusBody->setMaxLines(11);
             spinner = new ui::Spinner(18);
             spinner->setPosition(40, 110);
@@ -851,10 +763,6 @@ namespace {
 }
 
 namespace screens {
-    Screen *makeOnboarding(App &app) {
-        return new OnboardingScreen(app);
-    }
-
     Screen *makeProfiles(App &app) {
         return new ProfilesScreen(app);
     }

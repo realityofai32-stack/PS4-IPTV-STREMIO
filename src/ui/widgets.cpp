@@ -4,10 +4,13 @@
 #include "components.h"
 #include "scroll_math.h"
 #include "widgets.h"
-#include "focus_colors.h"
 #include "../i18n/i18n.h"
 #include "../core/utf8.h"
 #include "../platform/clock.h"
+#include "../ui2/geometry.h"
+#include "../ui2/parts.h"
+#include "../ui2/shapes.h"
+#include "../ui2/smooth.h"
 
 using namespace c2d;
 
@@ -16,6 +19,9 @@ namespace ui {
     RectangleShape *box(C2DObject *parent, const FloatRect &rect, const Color &color, float radius) {
         auto *r = new RectangleShape(rect);
         r->setFillColor(color);
+        if (radius * 2 < std::min(rect.width, rect.height)) {   // nearly square; pills stay round
+            radius = std::min(radius, theme::corner());
+        }
         if (radius > 0) {
             r->setCornersRadius(radius);
             r->setCornerPointCount(8);
@@ -37,9 +43,8 @@ namespace ui {
     }
 
     C2DObject *background(C2DObject *parent) {
-        // one flat colour: the old gradient spanned three colour levels, which shows as three bands on a TV
-        auto *g = new RectangleShape(FloatRect(0, 0, theme::SCREEN_W, theme::SCREEN_H));
-        g->setFillColor(theme::background());
+        // a flat colour, or the theme's lights: dithered, a few levels of a plain gradient show as bands on a TV
+        auto *g = new Ground(FloatRect(0, 0, theme::SCREEN_W, theme::SCREEN_H));
         if (parent) {
             parent->add(g);
         }
@@ -48,10 +53,50 @@ namespace ui {
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
 
+    namespace {
+        // the symbol of a round key, exactly in its middle, with soft edges
+        void padSymbol(RectangleShape *key, Glyph glyph, float s) {
+            const int side = (int) std::ceil(s);
+            const float c = (float) side / 2, w = std::max(2.0f, std::round(s * 0.072f)), r = s * 0.2f;
+            const Color colour = glyph == Glyph::Cross ? theme::padCross() : glyph == Glyph::Circle ? theme::padCircle()
+                                 : glyph == Glyph::Square ? theme::padSquare() : theme::padTriangle();
+            key->add(new ui2::Ink("pad " + std::to_string((int) glyph) + " " + std::to_string(side), side, side, [=](ui2::raster::Canvas &out) {   // i18n-exempt: a texture key
+                if (glyph == Glyph::Cross) {
+                    const float a = r * 0.86f;
+                    out.stroke({c - a, c - a}, {c + a, c + a}, w);
+                    out.stroke({c - a, c + a}, {c + a, c - a}, w);
+                } else if (glyph == Glyph::Circle) {
+                    out.ring({c, c}, r, w);
+                } else if (glyph == Glyph::Square) {
+                    const float a = std::round(r * 0.92f + w / 2);   // both edges of its lines between pixels
+                    out.hollow(c - a, c - a, 2 * a, 2 * a, 1, w);
+                } else {
+                    // its centre of gravity in the key's middle
+                    const float h = r * 1.2f, b = h * 0.866f;
+                    const ui2::raster::Point p[3] = {{c, c - h}, {c + b, c + h / 2}, {c - b, c + h / 2}};
+                    for (int i = 0; i < 3; i++) {
+                        out.stroke(p[i], p[(i + 1) % 3], w);
+                    }
+                }
+            }, colour));
+        }
+
+        // a named key: flat, its name as large as the hint's text (22 of 28)
+        void namedKey(RectangleShape *key, const std::string &name, float s) {
+            const unsigned ts = (unsigned) std::round(s * 0.78f);
+            auto *l = new Label(name, ts, Weight::SemiBold, theme::textPrimary());
+            const float w = std::max(std::round(s * 1.5f), std::round(l->width()) + 18);
+            key->setSize(w, s);
+            key->add(box(nullptr, FloatRect(0, 0, w, s), theme::keyName(), 4));
+            l->setAlign(Align::Center, w);
+            l->setPosition(0, Label::centerOffset(ts, s));
+            key->add(l);
+        }
+    }
+
     ButtonGlyph::ButtonGlyph(Glyph glyph, float s) : RectangleShape(FloatRect(0, 0, s, s)) {
         setFillColor(theme::none());
         const Color fg = theme::textPrimary();
-        const float t = std::max(1.5f, std::round(s * 0.07f * 2) / 2);
         // V7 design: a dark cap with a quiet edge, the symbol in its DualShock colour
         auto *cap = new CircleShape(s / 2.0f - 1);
         cap->setPosition(1, 1);
@@ -61,49 +106,11 @@ namespace ui {
         cap->setPointCount(24);
         add(cap);
         const float c = s / 2.0f;
+        if ((glyph == Glyph::Cross || glyph == Glyph::Circle || glyph == Glyph::Square || glyph == Glyph::Triangle)) {
+            padSymbol(this, glyph, s);
+            return;
+        }
         switch (glyph) {
-            case Glyph::Cross: {
-                for (float angle: {45.0f, -45.0f}) {
-                    auto *bar = new RectangleShape(FloatRect(c, c, s * 0.46f, t));
-                    bar->setOrigin(Origin::Center);
-                    bar->setRotation(angle);
-                    bar->setFillColor(theme::padCross());
-                    add(bar);
-                }
-                break;
-            }
-            case Glyph::Circle: {
-                auto *ring = new CircleShape(s * 0.22f);
-                ring->setOrigin(Origin::Center);
-                ring->setPosition(c, c);
-                ring->setFillColor(theme::none());
-                ring->setOutlineColor(theme::padCircle());
-                ring->setOutlineThickness(t);
-                ring->setPointCount(24);
-                add(ring);
-                break;
-            }
-            case Glyph::Square: {
-                auto *sq = new RectangleShape(FloatRect(c, c, s * 0.40f, s * 0.40f));
-                sq->setOrigin(Origin::Center);
-                sq->setFillColor(theme::none());
-                sq->setOutlineColor(theme::padSquare());
-                sq->setOutlineThickness(t);
-                add(sq);
-                break;
-            }
-            case Glyph::Triangle: {
-                auto *tri = new ConvexShape(3);
-                float r = s * 0.25f;
-                tri->setPoint(0, Vector2f(c, c - r));
-                tri->setPoint(1, Vector2f(c + r * 0.95f, c + r * 0.62f));
-                tri->setPoint(2, Vector2f(c - r * 0.95f, c + r * 0.62f));
-                tri->setFillColor(theme::none());
-                tri->setOutlineColor(theme::padTriangle());
-                tri->setOutlineThickness(t);
-                add(tri);
-                break;
-            }
             case Glyph::DPadLeft:
             case Glyph::DPadRight: {
                 // the arrow head of one d-pad direction (filled, in the text colour)
@@ -124,19 +131,7 @@ namespace ui {
                 const char *txt = glyph == Glyph::L1 ? "L1" : glyph == Glyph::R1 ? "R1" : glyph == Glyph::L2 ? "L2"
                                   : glyph == Glyph::R2 ? "R2" : glyph == Glyph::R3 ? "R3" : glyph == Glyph::DPad ? "D-PAD"
                                   : "OPTIONS";
-                const bool small = glyph == Glyph::Options || glyph == Glyph::DPad;
-                const unsigned ts = (unsigned) std::round(s * (small ? 0.36f : 0.42f));
-                auto *l = new Label(txt, ts, Weight::SemiBold, fg);
-                float w = std::max(s, l->width() + s * 0.6f);
-                setSize(w, s);
-                // a small key: rounded corners and a quiet edge (OPTIONS, L1, R1)
-                auto *pill = box(nullptr, FloatRect(1, 1, w - 2, s - 2), theme::surfaceElevated(), s * 0.22f);
-                pill->setOutlineColor(theme::divider());
-                pill->setOutlineThickness(1);
-                add(pill);
-                l->setAlign(Align::Center, w);
-                l->setPosition(0, Label::centerOffset(ts, s));
-                add(l);
+                namedKey(this, txt, s);
                 break;
             }
         }
@@ -146,17 +141,7 @@ namespace ui {
 
     KeyCap::KeyCap(const std::string &text, float s) : RectangleShape(FloatRect(0, 0, s, s)) {
         setFillColor(theme::none());
-        const unsigned size = (unsigned) std::round(s * 0.42f);
-        auto *l = new Label(text, size, Weight::SemiBold, theme::textPrimary());
-        float w = std::max(s, l->width() + s * 0.5f);
-        setSize(w, s);
-        auto *cap = box(nullptr, FloatRect(0, 0, w, s), theme::surfaceElevated(), std::round(s * 0.22f));
-        cap->setOutlineColor(theme::divider());
-        cap->setOutlineThickness(1.5f);
-        add(cap);
-        l->setAlign(Align::Center, w);
-        l->setPosition(0, Label::centerOffset(size, s));
-        add(l);
+        namedKey(this, text, s);
     }
 
     namespace {
@@ -272,6 +257,18 @@ namespace ui {
         return out;
     }
 
+    void HintBar::cover(const C2DObject *owner, bool covered) {
+        for (HintBar *b: bars()) {
+            if (b->ownerScreen == owner && owner != nullptr) {
+                b->coveredBy = std::max(0, b->coveredBy + (covered ? 1 : -1));
+            }
+        }
+    }
+
+    void HintBar::onDraw(Transform &transform, bool draw) {
+        RectangleShape::onDraw(transform, draw && coveredBy == 0);
+    }
+
     void HintBar::refreshAll() {
         for (HintBar *b: bars()) {
             if (b->drawnFor != actions::tracker().active()) {
@@ -286,7 +283,7 @@ namespace ui {
         const struct {
             unsigned size;
             float gap;
-        } layouts[] = {{theme::CAPTION, 34}, {20, 20}};
+        } layouts[] = {{theme::LABEL, 34}, {20, 20}};
         for (const auto &layout: layouts) {
             for (auto *child: getChilds()) {
                 remove(child);
@@ -295,6 +292,9 @@ namespace ui {
             float x = 0;
             bool any = false;
             for (const auto &h: current) {
+                if (unseen && unseen(h)) {
+                    continue;
+                }
                 float w = actionGlyph(this, h.action, x, (getSize().y - GLYPH) / 2, GLYPH, drawnFor);
                 if (w <= 0) {
                     continue;   // no key for it on this device: not shown
@@ -314,9 +314,8 @@ namespace ui {
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
 
-    Button::Button(const std::string &text, const FloatRect &rect, bool isPrimary)
-            : RectangleShape(rect), primary(isPrimary) {
-        setCornersRadius(theme::RADIUS_BUTTON);
+    Button::Button(const std::string &text, const FloatRect &rect) : RectangleShape(rect) {
+        setCornersRadius(theme::corner());
         setCornerPointCount(8);
         caption = new Label(text, theme::BUTTON_TEXT, Weight::SemiBold, theme::textPrimary());
         caption->setAlign(Align::Center, rect.width);
@@ -346,16 +345,19 @@ namespace ui {
         return std::round(std::min(26.0f, getSize().y * 0.36f));
     }
 
+    float Button::iconWidth() const {
+        return icon != nullptr ? std::round(icon->inkWidth()) : iconSize();
+    }
+
     // NG16-FIX1: one text size in every language: a longer caption (a translation, "Resume offline 1:02:15") makes the
     // button wider instead of its text smaller or shortened
     void Button::fit() {
-        const float iconW = icon ? iconSize() + ICON_GAP : 0;
+        const float iconW = icon ? iconWidth() + ICON_GAP : 0;
         caption->setMaxWidth(0);
         const unsigned size = theme::BUTTON_TEXT;
         caption->setCharSize(size);
         if (caption->width() > getSize().x - 32 - iconW) {
             setSize(std::ceil(caption->width() + 32 + iconW), getSize().y);
-            shape();
         }
         const float room = getSize().x - 32 - iconW;
         caption->setMaxWidth(room);
@@ -368,7 +370,7 @@ namespace ui {
         // the icon and the caption centred together
         const float total = iconW + std::min(room, caption->width());
         const float x = std::round((getSize().x - total) / 2);
-        icon->setPosition(x, std::round((getSize().y - iconSize()) / 2));
+        icon->setPosition(x - (std::round(icon->inkLeft())), std::round((getSize().y - iconSize()) / 2));
         caption->setAlign(Align::Left, 0);
         caption->setPosition(x + iconW, y);
     }
@@ -395,40 +397,13 @@ namespace ui {
             return;
         }
         setSize(w, getSize().y);
-        shape();
         fit();
-    }
-
-    void Button::setHero(bool h) {
-        if (h == hero) {
-            return;
-        }
-        hero = h;
-        if (hero && ring == nullptr) {
-            ring = box(this, FloatRect(0, 0, 1, 1), theme::none(), 0);
-            ring->setCornerPointCount(10);
-            ring->setOutlineThickness(theme::ROW_FOCUS_BORDER);
-        }
-        setCornerPointCount(hero ? 10 : 8);
-        shape();
-        refresh();
-    }
-
-    void Button::shape() {
-        const Vector2f s = getSize();
-        setCornersRadius(hero ? s.y / 2.0f : theme::RADIUS_BUTTON);
-        if (ring) {
-            const float g = HERO_RING_GAP;
-            ring->setPosition(-g, -g);
-            ring->setSize(s.x + 2 * g, s.y + 2 * g);
-            ring->setCornersRadius(s.y / 2.0f + g);
-        }
     }
 
     float Button::fitWidth(float minWidth, float maxWidth) {
         caption->setMaxWidth(0);
         caption->setCharSize(theme::BUTTON_TEXT);
-        const float iconW = icon ? iconSize() + ICON_GAP : 0;
+        const float iconW = icon ? iconWidth() + ICON_GAP : 0;
         float w = std::round(std::min(maxWidth, std::max(minWidth, caption->width() + iconW + 2 * PADDING)));
         setWidth(w);
         fit();   // also when the width stays: the caption was measured at its full size
@@ -442,37 +417,38 @@ namespace ui {
         }
     }
 
-    void Button::setPrimary(bool p) {
-        if (p != primary) {
-            primary = p;
-            refresh();
-        }
-    }
-
     void Button::refresh() {
-        // ui/focus_style.h: the focused button has the accent ring; the primary one is light at rest
-        namespace F = focus;
-        const F::Role role = danger ? F::Role::Danger
-                             : hero ? (primary ? F::Role::HeroPrimary : F::Role::HeroSecondary)
-                             : primary ? F::Role::Primary : F::Role::Secondary;
-        F::Look l = F::look(role, focused, false, enabled);
-        if (hero && ring) {
-            // v0.5.0: the ring outside, with a dark gap; the pill itself has no edge
-            setOutlineThickness(0);
-            ring->setOutlineColor(theme::accent());
-            ring->setVisibility(focused && enabled ? c2d::Visibility::Visible : c2d::Visibility::Hidden);
-        } else {
-            setOutlineThickness(F::ringWidth(l));
-            setOutlineColor(F::ringColor(l));
+        // the focused one is light with dark text; no edge, no ring
+        const Color text = !enabled ? theme::textMuted() : focused ? theme::textOnLight() : danger ? theme::danger() : theme::textPrimary();
+        const Color fill = !enabled || !focused ? theme::surfaceElevated() : danger ? theme::danger() : theme::plate();
+        const double now = clockx::monotonic();
+        const bool a = fillTint.go(fill, now, smoothScrolling()), b = textTint.go(text, now, smoothScrolling());
+        tinting = a || b;
+        if (tinting) {
+            keepMoving();
         }
-        setFillColor(F::color(l.fill));
-        caption->setColor(F::color(l.text));
+        setFillColor(fillTint.value(now));
+        caption->setColor(textTint.value(now));
         if (icon) {
-            icon->setColor(F::color(l.text));
+            icon->setColor(textTint.value(now));
         }
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
+
+    void Button::onUpdate() {
+        if (tinting) {
+            const double now = clockx::monotonic();
+            tinting = !fillTint.settled(now) || !textTint.settled(now);
+            setFillColor(fillTint.value(now));
+            caption->setColor(textTint.value(now));
+            if (icon) {
+                icon->setColor(textTint.value(now));
+            }
+            keepMoving();
+        }
+        RectangleShape::onUpdate();
+    }
 
     Monogram::Monogram(float size, unsigned fontSize) : RectangleShape(FloatRect(0, 0, size, size)) {
         setCornersRadius(size * 0.18f);
@@ -592,11 +568,10 @@ namespace ui {
     ////////////////////////////////////////////////////////////////////////////////////////////////
 
     ScrollBar::ScrollBar(float x, float y, float height) : RectangleShape(FloatRect(x, y, WIDTH, height)) {
-        setCornersRadius(WIDTH / 2);
-        setCornerPointCount(6);
-        setFillColor(theme::scrollTrack());
-        thumb = box(this, FloatRect(0, 0, WIDTH, WIDTH * 8), theme::scrollThumb(), WIDTH / 2);
-        thumb->setCornerPointCount(6);
+        // three pixels, square, in the middle of its place
+        setFillColor(theme::none());
+        box(this, FloatRect(2, 0, 3, height), theme::scrollTrack(), 0);
+        thumb = box(this, FloatRect(2, 0, 3, WIDTH * 8), theme::scrollThumb(), 0);
         setVisibility(Visibility::Hidden);
     }
 
@@ -604,8 +579,8 @@ namespace ui {
         scroll::Thumb t = scroll::thumb(getSize().y, total, visible, first, 48);
         setVisibility(t.visible ? Visibility::Visible : Visibility::Hidden);
         if (t.visible) {
-            thumb->setSize(WIDTH, std::round(t.length));
-            thumb->setPosition(0, std::round(t.offset));
+            thumb->setSize(3.0f, std::round(t.length));
+            thumb->setPosition(2.0f, std::round(t.offset));
         }
     }
 
@@ -638,152 +613,6 @@ namespace ui {
             dots[i]->setFillColor(lit ? theme::accent() : theme::textMuted());
         }
         return true;
-    }
-
-    ////////////////////////////////////////////////////////////////////////////////////////////////
-
-    PosterView::PosterView(const FloatRect &rect, unsigned textSize) : RectangleShape(rect) {
-        setCornersRadius(theme::RADIUS_SMALL);
-        setCornerPointCount(8);
-        setFillColor(theme::surfaceElevated());
-        image = new RectangleShape(FloatRect(0, 0, 1, 1));
-        image->setFillColor(theme::untinted());
-        image->setVisibility(Visibility::Hidden);
-        add(image);
-        fallback = new Label("", textSize, Weight::SemiBold, theme::textSecondary());
-        fallback->setAlign(Align::Center, rect.width);
-        fallback->setMaxWidth(rect.width - 20);
-        fallback->setMaxLines(4);
-        add(fallback);
-        barTrack = box(this, FloatRect(10, rect.height - 16, rect.width - 20, 6), theme::progressTrackOnImage(), 3);
-        barFill = box(barTrack, FloatRect(0, 0, 1, 6), theme::accent(), 3);
-        barTrack->setVisibility(Visibility::Hidden);
-        float r = std::max(12.0f, rect.width * 0.09f);
-        badge = new CircleShape(r);
-        badge->setPointCount(20);
-        badge->setFillColor(theme::success());
-        badge->setPosition(rect.width - 2 * r - 8, 8);
-        add(badge);
-        badgeMark = new Label("\xE2\x9C\x93", (unsigned) (r * 1.3f), Weight::SemiBold, theme::textStrong());  // check mark
-        badgeMark->setAlign(Align::Center, 2 * r);
-        badgeMark->setPosition(0, Label::centerOffset((unsigned) (r * 1.3f), 2 * r));
-        badge->add(badgeMark);
-        badge->setVisibility(Visibility::Hidden);
-        downloadBadge = new CircleShape(r);
-        downloadBadge->setPointCount(20);
-        downloadBadge->setFillColor(theme::overlayPanel());
-        downloadBadge->setOutlineColor(theme::accent());
-        downloadBadge->setOutlineThickness(2);
-        downloadBadge->setPosition(8, 8);
-        add(downloadBadge);
-        auto *arrow = new Label("\xE2\x86\x93", (unsigned) (r * 1.3f), Weight::SemiBold, theme::accentText());  // down arrow
-        arrow->setAlign(Align::Center, 2 * r);
-        arrow->setPosition(0, Label::centerOffset((unsigned) (r * 1.3f), 2 * r));
-        downloadBadge->add(arrow);
-        downloadBadge->setVisibility(Visibility::Hidden);
-    }
-
-    void PosterView::setDownloaded(bool downloaded) {
-        downloadBadge->setVisibility(downloaded ? Visibility::Visible : Visibility::Hidden);
-    }
-
-    void PosterView::set(const std::string &title, const std::shared_ptr<Texture> &texture, const Vector2i &size) {
-        bool hasImage = texture != nullptr && size.x > 0 && size.y > 0;
-        if (title == currentTitle && hasImage == showingImage && (!hasImage || texture == shown)) {
-            return;
-        }
-        currentTitle = title;
-        showingImage = hasImage;
-        if (!hasImage) {
-            image->setVisibility(Visibility::Hidden);   // keeps pointing at `shown`, still referenced
-            fallback->setText(title);
-            fallback->setPosition(0, std::round((getSize().y - fallback->height()) / 2));
-            fallback->setVisibility(Visibility::Visible);
-            return;
-        }
-        if (texture != shown) {
-            image->setTexture(texture.get(), true);
-            shown = texture;
-        }
-        place(size);
-        image->setVisibility(Visibility::Visible);
-        fallback->setVisibility(Visibility::Hidden);
-    }
-
-    void PosterView::place(const Vector2i &size) {
-        shownSize = size;
-        // Poster: a portrait poster fills a tile of (nearly) its shape and is shown whole in any other tile;
-        // Cover: always fill (episode stills in a 16:9 tile)
-        fit::Options o;
-        o.anchorY = anchor;
-        fit::Placement p = fit::place(cover ? fit::Mode::Cover : fit::Mode::Poster, (float) size.x, (float) size.y,
-                                      getSize().x, getSize().y, o);
-        if (!p.valid) {
-            image->setVisibility(Visibility::Hidden);
-            return;
-        }
-        const fit::Rect d = fit::pixelSnap(p.dst);
-        image->setTextureRect(texelRect(p.src));
-        image->setSize(d.w, d.h);
-        image->setPosition(d.x, d.y);
-        bool fills = d.w >= getSize().x - 0.5f && d.h >= getSize().y - 0.5f;
-        // artwork that fills the tile follows its rounded corners
-        image->setCornersRadius(fills ? getCornersRadius() : 0);
-        image->setCornerPointCount(8);
-    }
-
-    void PosterView::setCover(bool c, float anchorY) {
-        cover = c;
-        anchor = std::min(1.0f, std::max(0.0f, anchorY));
-        if (showingImage) {
-            place(shownSize);
-        }
-    }
-
-    void PosterView::setFocusScale(float scale) {
-        focusScale = scale;
-    }
-
-    void PosterView::setDimmed(bool d) {
-        if (d != dimmed) {
-            dimmed = d;
-            image->setFillColor(dimmed ? theme::artworkDim() : theme::untinted());
-        }
-    }
-
-    void PosterView::setProgress(float fraction) {
-        bool show = fraction > 0.001f;
-        barTrack->setVisibility(show ? Visibility::Visible : Visibility::Hidden);
-        if (show) {
-            float w = barTrack->getSize().x;
-            barFill->setSize(std::max(6.0f, std::round(w * std::min(1.0f, fraction))), 6);
-        }
-    }
-
-    void PosterView::setWatched(bool watched) {
-        badge->setVisibility(watched ? Visibility::Visible : Visibility::Hidden);
-    }
-
-    void PosterView::setFocused(bool focused) {
-        if (focused == lifted && getOutlineThickness() == (focused ? theme::FOCUS_BORDER : 0)) {
-            return;
-        }
-        setOutlineColor(theme::accent());
-        setOutlineThickness(focused ? theme::FOCUS_BORDER : 0);
-        Vector2f p = getPosition();
-        if (focusScale > 1.0f) {
-            // grows around its centre (children scale with it): no animation, no shadow, no layout change
-            float dx = getSize().x * (focusScale - 1.0f) / 2;
-            float dy = getSize().y * (focusScale - 1.0f) / 2;
-            p.x += (lifted ? dx : 0) - (focused ? dx : 0);
-            p.y += (lifted ? dy : 0) - (focused ? dy : 0);
-            setScale(focused ? focusScale : 1.0f, focused ? focusScale : 1.0f);
-        } else {
-            // a focused poster rises a little: a position change, no animation and no shadow
-            p.y += (lifted ? theme::FOCUS_LIFT : 0) - (focused ? theme::FOCUS_LIFT : 0);
-        }
-        setPosition(p);
-        lifted = focused;
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
@@ -851,6 +680,9 @@ namespace ui {
         FloatRect screenRect(const Transform &combined, float w, float h, float marginX) {
             Vector2f a = combined.transformPoint(-marginX, 0);
             Vector2f b = combined.transformPoint(w + marginX, h);
+            const ui2::Layer &l = ui2::Layer::current();   // the page it is in is on its way in
+            a = {a.x + l.dx, a.y + l.dy};
+            b = {b.x + l.dx, b.y + l.dy};
             return {std::min(a.x, b.x), std::min(a.y, b.y), std::fabs(b.x - a.x), std::fabs(b.y - a.y)};
         }
 
@@ -874,6 +706,21 @@ namespace ui {
 
     bool scrolling(double now) {
         return now < g_scrollingUntil;
+    }
+
+    void keepMoving() { g_scrollingUntil = clockNow() + 0.05; }
+
+    // pictures that arrive while the rows glide bind the cells again; the movement goes on
+    bool GridView::keepsGliding(int count, int before, bool animate) {
+        const bool same = count == countSeen && firstRow == before;
+        countSeen = count;
+        return !animate && g_smooth && same && !smooth.settled((float) firstRow);
+    }
+
+    bool ListView::keepsGliding(int count, int before, bool animate) {
+        const bool same = count == countSeen && first == before;
+        countSeen = count;
+        return !animate && g_smooth && same && !smooth.settled((float) first);
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////////
@@ -948,16 +795,41 @@ namespace ui {
         int count = adapter->count();
         int totalRows = count == 0 ? 0 : (count - 1) / cols + 1;
         // keep one row of context above/below while scrolling (selection in the middle row of three)
+        const int before = firstRow;
         firstRow = scroll::firstVisible(sel / cols, firstRow, rows, totalRows, rows >= 3 ? 1 : 0);
         float maxPos = (float) std::max(0, totalRows - rows);
-        if (!animate || !g_smooth) {
-            smooth.snap((float) firstRow);
-        } else {
-            smooth.pos = std::min(std::max(smooth.pos, 0.0f), maxPos);
+        if (!keepsGliding(count, before, animate)) {
+            if (!animate || !g_smooth) {
+                smooth.snap((float) firstRow);
+            } else {
+                smooth.pos = std::min(std::max(smooth.pos, 0.0f), maxPos);
+            }
         }
         binder.invalidate();   // data, selection or focus changed: every shown cell binds again
         place();
         bar->setRange(totalRows, rows, firstRow);
+        placeRing(animate && g_smooth);
+    }
+
+    void GridView::setRing(ui2::Ring *r, float w, float h) {
+        ring = r;
+        ringSize = {w, h};
+        ringAt = {-1, -1};
+        placeRing(false);
+    }
+
+    void GridView::placeRing(bool animate) {
+        if (ring == nullptr) {
+            return;
+        }
+        const bool on = focus && adapter->count() > 0;
+        ui2::show(ring, on);
+        const Vector2f at((float) (sel % cols) * (cellWidth + gapX), (float) (sel / cols) * pitchY);   // in the whole grid
+        if (on && animate && ringAt.x >= 0) {
+            ring->from(ringAt.x - at.x, ringAt.y - at.y);
+        }
+        ringAt = on ? at : Vector2f(-1, -1);
+        ring->around(std::round(at.x), std::round(at.y - smooth.pos * pitchY), ringSize.x, ringSize.y);
     }
 
     // positions and binds the cells for the drawn position smooth.pos: a cell is bound whenever it is shown for an
@@ -994,6 +866,7 @@ namespace ui {
         if (!smooth.settled((float) firstRow)) {
             smooth.step((float) firstRow, lastUpdate < 0 ? 1.0 / 60 : now - lastUpdate);
             place();
+            placeRing(false);
             g_scrollingUntil = now + 0.05;   // keep drawing frames until settled
         }
         lastUpdate = now;
@@ -1021,11 +894,27 @@ namespace ui {
         rowH = rowHeight;
         pitch = rowHeight + spacing;
         extent = (float) visibleRows * rowHeight + (float) (visibleRows - 1) * spacing;
+        // below the rows
+        plate = box(this, FloatRect(0, 0, rowWidth(rect.width), rowHeight), theme::none(), theme::corner());
+        plate->setCornerPointCount(4);
+        plateMark = ui2::slash(plate, ui2::ROW_SLASH_X, std::round((rowHeight - ui2::SLASH_H) / 2));
+        plateMark->setFillColor(theme::none());
+        bool framed = true;
         // one extra row: while gliding, a row enters as another leaves
         for (int i = 0; i <= visibleRows; i++) {
             C2DObject *row = adapter->createRow(rowWidth(rect.width), rowHeight);
             add(row);
             rows.push_back(row);
+            auto *frame = dynamic_cast<RowFrame *>(row);
+            framed = framed && frame != nullptr;
+            if (frame != nullptr && plate != nullptr) {
+                frame->carry();
+            }
+        }
+        if (plate != nullptr && !framed) {   // rows with a focus of their own
+            remove(plate);
+            delete plate;
+            plate = nullptr;
         }
         // the bar spans exactly the rows, not the leftover space below the last one
         bar = new ScrollBar(rect.width - ScrollBar::WIDTH, 0, extent);
@@ -1071,16 +960,43 @@ namespace ui {
     void ListView::layout(bool animate) {
         int count = adapter->count();
         // keep one row of context above/below the selection while scrolling
+        const int before = first;
         first = scroll::firstVisible(sel, first, visibleRows, count, visibleRows >= 5 ? 1 : 0);
         float maxPos = (float) std::max(0, count - visibleRows);
-        if (!animate || !g_smooth) {
-            smooth.snap((float) first);
-        } else {
-            smooth.pos = std::min(std::max(smooth.pos, 0.0f), maxPos);
+        const bool keeps = keepsGliding(count, before, animate) || (!animate && count == countSeen && sel == plateSel);
+        if (!keeps || smooth.settled((float) first)) {
+            if (!animate || !g_smooth) {
+                smooth.snap((float) first);
+            } else {
+                smooth.pos = std::min(std::max(smooth.pos, 0.0f), maxPos);
+            }
         }
         binder.invalidate();   // data, selection or focus changed: every shown row binds again
         place();
         bar->setRange(count, visibleRows, first);
+        if (plate != nullptr) {
+            const double now = clockNow();
+            const bool was = plateOn.target() > 0, on = focus && count > 0;
+            plateOn.go(on ? 1 : 0, now, ui2::FAST, g_smooth && lastUpdate >= 0);
+            if (!was || !g_smooth || (!animate && sel != plateSel)) {
+                plateAt.snap((float) sel);
+            }
+            plateSel = sel;
+            stepPlate(now, 0);
+        }
+    }
+
+    void ListView::stepPlate(double now, double dt) {
+        const bool moves = !plateAt.settled((float) sel) || !plateOn.settled(now);
+        plateAt.step((float) sel, dt, ui2::Follow::FOCUS);
+        const float o = plateOn.value(now);
+        plate->setPosition(0, std::round((plateAt.pos - smooth.pos) * pitch));
+        plate->setFillColor(ui2::faded(theme::focus(), o));
+        plateMark->setFillColor(ui2::faded(theme::accent(), o));
+        plate->setVisibility(o > 0 ? Visibility::Visible : Visibility::Hidden);
+        if (moves) {
+            g_scrollingUntil = now + 0.05;
+        }
     }
 
     void ListView::place() {
@@ -1110,6 +1026,9 @@ namespace ui {
             smooth.step((float) first, lastUpdate < 0 ? 1.0 / 60 : now - lastUpdate);
             place();
             g_scrollingUntil = now + 0.05;
+        }
+        if (plate != nullptr && (plate->isVisible() || !plateOn.settled(now))) {
+            stepPlate(now, lastUpdate < 0 ? 0 : now - lastUpdate);
         }
         lastUpdate = now;
         RectangleShape::onUpdate();

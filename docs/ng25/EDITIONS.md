@@ -1,6 +1,6 @@
 # V7 Player Lite and V7 Player Premium
 
-Version 1.1.1 (PS4 `APP_VER` 01.11). There is one codebase, and the edition is chosen when the package is built
+Version 1.2.0 (PS4 `APP_VER` 01.20). There is one codebase, and the edition is chosen when the package is built
 (`-DV7_EDITION=lite|premium`, `src/app/edition.h`). Neither edition has a licence key, an account, online activation
 or any other check. Both editions are the same program. Lite runs the four Premium features Off and does not show their controls.
 

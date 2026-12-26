@@ -23,12 +23,12 @@ namespace {
         const CancelToken &token;
     };
 
-    http::Response get(const Call &c, const std::string &path, size_t maxBytes, long timeoutMs = 30000) {
+    http::Response get(const Call &c, const std::string &path, size_t maxBytes, long timeoutMs = 60000) {
         http::Request req;
         req.url = c.base + path;
         req.cancel = c.token.shared();
         req.headers = c.headers;
-        req.connectTimeoutMs = 10000;
+        req.connectTimeoutMs = 15000;
         req.totalTimeoutMs = timeoutMs;
         req.maxBytes = maxBytes;
         return http::get(req);
@@ -164,8 +164,8 @@ CancelToken MediaBrowserService::authenticate(const Profile &profile, sources::A
         info.url = base + PUBLIC_INFO;
         info.cancel = token.shared();
         info.headers = plain;
-        info.connectTimeoutMs = 10000;
-        info.totalTimeoutMs = 20000;
+        info.connectTimeoutMs = 15000;
+        info.totalTimeoutMs = 45000;
         info.maxBytes = 256 * 1024;
         http::Response r = http::get(info);
         if (token.canceled()) {
@@ -210,8 +210,8 @@ CancelToken MediaBrowserService::authenticate(const Profile &profile, sources::A
         login.headers.push_back("Content-Type: application/json");
         login.post = true;
         login.body = mediabrowser::loginBody(p.username, p.password);
-        login.connectTimeoutMs = 10000;
-        login.totalTimeoutMs = 30000;
+        login.connectTimeoutMs = 15000;
+        login.totalTimeoutMs = 60000;
         login.maxBytes = 1024 * 1024;
         login.retries = 0;
         http::Response a = http::get(login);
@@ -487,8 +487,8 @@ void MediaBrowserService::report(const Profile &profile, mediabrowser::Report wh
         req.headers.push_back("Content-Type: application/json");
         req.post = true;
         req.body = body;
-        req.connectTimeoutMs = 8000;
-        req.totalTimeoutMs = 15000;
+        req.connectTimeoutMs = 15000;
+        req.totalTimeoutMs = 30000;
         req.maxBytes = 64 * 1024;
         req.retries = 0;
         http::Response r = http::get(req);

@@ -1,6 +1,7 @@
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -30,11 +31,33 @@ namespace http {
             size_t received = 0;
             size_t streamed = 0;
             bool stopped = false;
+            bool background = false;
         };
+
+        std::atomic<int> g_line{(int) Line::Free};
+
+        // The next part is taken later: the unread data fills the receive buffer and the sender slows down (TCP). A
+        // timed condition wait as in get(): see there
+        void giveWay(const Transfer &t) {
+            const Line l = (Line) g_line.load();
+            if (l == Line::Free) {
+                return;
+            }
+            const double until = clockx::monotonic() + (l == Line::Needed ? 0.25 : 0.04);
+            std::mutex m;
+            std::condition_variable cv;
+            std::unique_lock<std::mutex> lock(m);
+            while (clockx::monotonic() < until && (Line) g_line.load() == l && !(t.cancel && t.cancel->load())) {
+                cv.wait_for(lock, std::chrono::milliseconds(20));
+            }
+        }
 
         size_t onWrite(char *data, size_t size, size_t count, void *user) {
             auto *t = (Transfer *) user;
             size_t n = size * count;
+            if (t->background) {
+                giveWay(*t);
+            }
             if (t->received + n > t->maxBytes) {
                 t->tooLarge = true;
                 return 0;  // aborts the transfer (CURLE_WRITE_ERROR)
@@ -67,6 +90,35 @@ namespace http {
             auto *t = (Transfer *) user;
             return t->cancel && t->cancel->load() ? 1 : 0;  // non-zero aborts (CURLE_ABORTED_BY_CALLBACK)
         }
+
+        // a new socket, before connect: the receive buffer bounds the TCP window, i.e. how fast one connection can be
+        // (window / round-trip time). The PS4 starts with 64 KB: 5 Mbit/s at 100 ms. The large lists (films, series,
+        // guides) and pictures ask for as much as a stream gets there. Never fails the connection
+        // (a background request keeps the 64 KB)
+        int onSocket(void *user, curl_socket_t fd, curlsocktype purpose) {
+            if (purpose == CURLSOCKTYPE_IPCXN && !((const Transfer *) user)->background) {
+                int has = 0;
+                curl_socklen_t len = sizeof(has);
+                getsockopt(fd, SOL_SOCKET, SO_RCVBUF, (char *) &has, &len);
+                for (int want = 512 * 1024; want > has && want > 64 * 1024; want /= 2) {
+                    if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, (const char *) &want, sizeof(want)) == 0) {
+                        break;
+                    }
+                }
+            }
+            return CURL_SOCKOPT_OK;
+        }
+
+        // UI8A: what the workers know together: a server's address and its TLS session. Another worker's request to the
+        // same server then needs no lookup and one round trip less (and no key exchange: the costly part on the
+        // console's CPU). The connections stay each worker's own (libcurl does not share them between threads safely)
+        CURLSH *g_share = nullptr;
+        std::mutex g_shareLocks[CURL_LOCK_DATA_LAST];
+        std::atomic<bool> g_anyFamily{false};   // a name had no IPv4 address (or no answer): IPv6 is asked for too
+
+        void lockShare(CURL *, curl_lock_data data, curl_lock_access, void *) { g_shareLocks[data].lock(); }
+
+        void unlockShare(CURL *, curl_lock_data data, void *) { g_shareLocks[data].unlock(); }
 
         // one easy handle per worker thread: keeps connections alive between requests. A plain pointer (a
         // thread_local object with a destructor needs __cxa_thread_atexit_impl, which the PS4 runtime lacks):
@@ -208,6 +260,7 @@ namespace http {
                 t.maxBytes = req.maxBytes;
                 t.cancel = req.cancel;
                 t.handle = c;
+                t.background = req.background;
                 t.sink = req.sink ? &req.sink : nullptr;
                 char errbuf[CURL_ERROR_SIZE] = {0};
                 // redirect hops share the request's time budget
@@ -218,6 +271,14 @@ namespace http {
                     break;
                 }
                 curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+                if (g_share != nullptr) {
+                    curl_easy_setopt(c, CURLOPT_SHARE, g_share);
+                }
+#ifdef __PS4__
+                if (!g_anyFamily.load()) {
+                    curl_easy_setopt(c, CURLOPT_IPRESOLVE, (long) CURL_IPRESOLVE_V4);   // one question, not two
+                }
+#endif
                 if (req.maxBytesPerSecond > 0) {
                     curl_easy_setopt(c, CURLOPT_MAX_RECV_SPEED_LARGE, (curl_off_t) req.maxBytesPerSecond);
                 }
@@ -249,7 +310,9 @@ namespace http {
                 curl_easy_setopt(c, CURLOPT_XFERINFODATA, &t);
                 curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
                 curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
-                curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024);
+                curl_easy_setopt(c, CURLOPT_BUFFERSIZE, req.background ? 16L * 1024 : 64L * 1024);
+                curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, onSocket);
+                curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, &t);
                 curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);   // libcurl's defaults, stated: never switched off
                 curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
                 if (!g_caBundle.empty()) {
@@ -270,6 +333,9 @@ namespace http {
                     r.contentType = ct;
                 }
                 r.streamed += t.streamed;
+                if (rc == CURLE_COULDNT_RESOLVE_HOST) {
+                    g_anyFamily.store(true);
+                }
                 if (rc != CURLE_OK) {
                     r.error = t.stopped ? Error::Stopped : mapCurl(rc, t.tooLarge);
                     r.detail = std::string(curl_easy_strerror(rc)) + (errbuf[0] ? std::string(": ") + errbuf : "");
@@ -318,8 +384,18 @@ namespace http {
         curl_version_info_data *v = curl_version_info(CURLVERSION_NOW);
         LOG_I("http", "curl_global_init: %d (%s); libcurl %s, %s, features 0x%x", (int) rc, curl_easy_strerror(rc),
               v->version, v->ssl_version ? v->ssl_version : "no TLS", v->features);
+        if (rc == CURLE_OK && g_share == nullptr && (g_share = curl_share_init()) != nullptr) {
+            curl_share_setopt(g_share, CURLSHOPT_LOCKFUNC, lockShare);
+            curl_share_setopt(g_share, CURLSHOPT_UNLOCKFUNC, unlockShare);
+            curl_share_setopt(g_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+            curl_share_setopt(g_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+        }
         return rc == CURLE_OK;
     }
+
+    void setLine(Line l) { g_line.store((int) l); }
+
+    Line line() { return (Line) g_line.load(); }
 
     void releaseThreadResources() {
         if (t_handle != nullptr) {
@@ -329,6 +405,9 @@ namespace http {
     }
 
     void globalShutdown() {
+        if (g_share != nullptr && curl_share_cleanup(g_share) == CURLSHE_OK) {   // (in use: a worker that never ended)
+            g_share = nullptr;
+        }
         curl_global_cleanup();
     }
 

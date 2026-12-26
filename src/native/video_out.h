@@ -85,6 +85,8 @@ namespace native {
 
         int vblank(VblankStatus &s);
 
+        static double sinceBlank(const VblankStatus &s);   // s since that refresh; negative: not known
+
         // waits until the flip with `arg` is on screen (or `seconds` passed): true when it is
         bool waitFlip(int64_t arg, double seconds);
 

@@ -6,12 +6,10 @@
 // non-power-of-two sizes in core GLES2, and the same texture type the player's 1920 x 1080 video frame
 // (GLTextureBuffer) already uses on the PS4 every frame.
 //
-//   Backdrop     1280 x 720  exact, 3.52 MiB   a real landscape backdrop (provider backdrop_path): the Home hero
-//                                              (1320 x 800 box, cover: 1.11x) and the detail pages; at most
-//                                              MAX_BACKDROPS in memory (<= 7.03 MiB, v3: 2 x 4 MiB pages)
-//   HeroPoster    512 x 768  exact, 1.50 MiB   the Home hero's poster fallback (v3: the 400 x 600 PosterLarge
-//                                              in a 512 x 1024 page, 2 MiB, drawn 1.47x)
-// Sources are never enlarged on the CPU: a smaller source keeps its size (and the hero draws it smaller).
+//   Backdrop     1280 x 720  exact, 3.52 MiB   a real landscape backdrop (provider backdrop_path): Discover's title,
+//                                              the detail pages, the loading picture; at most MAX_BACKDROPS in memory
+// The pages' smaller kinds (ImageLoader::boxes) are exact as well. Sources are never enlarged on the CPU: a smaller source
+// keeps its size.
 
 #ifndef PS4IPTV_IMAGES_ART_SIZES_H
 #define PS4IPTV_IMAGES_ART_SIZES_H
@@ -23,13 +21,14 @@
 namespace images {
     namespace art {
         constexpr Box BACKDROP = {1280, 720};
-        constexpr Box HERO_POSTER = {512, 768};
 
         // a 2048 px source decodes into <= 16 MiB of RGBA for a moment (worker); larger art falls back to the poster
         constexpr int BACKDROP_MAX_SOURCE = 2048;
 
-        // backdrops in memory at once (the Home hero + one detail page); the oldest leaves first
-        constexpr int MAX_BACKDROPS = 2;
+        // backdrops in memory at once, the oldest leaves first: Discover holds the focused title's, those beside it and the shelf below's, so that a picture
+        // is there before the focus comes. Its budget is larger by more than what they take
+        constexpr int MAX_BACKDROPS = 5;
+        constexpr int64_t MEMORY_BYTES = 64ll * 1024 * 1024;
 
         struct Page {
             int w = 0;

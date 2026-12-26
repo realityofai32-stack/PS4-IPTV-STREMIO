@@ -65,6 +65,9 @@ public:
 
     int pending() const;
 
+    // jobs of High and Normal priority queued or running: lists, details, a search. Not the pictures
+    int important() const;
+
     // For tests: blocks until the queue is empty and all workers are idle.
     void waitIdle();
 
@@ -91,6 +94,7 @@ private:
     std::vector<void *> threads;  // pthread_t / std::thread*
     std::vector<CancelToken> runningTokens;
     int busy = 0;
+    int running[3] = {0, 0, 0};
     bool stopping = false;
 };
 

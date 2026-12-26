@@ -190,6 +190,8 @@ namespace {
         // NG27: torrent downloads (a fake transfer; the real one: tests/torrent)
         std::function<TorrentResult(const TorrentJob &)> torrentFn;
         std::vector<std::string> discarded;
+        std::function<Link(const Item &)> linkFn;       // 1.2.0: an add-on's direct link
+        std::vector<std::string> asked;
 
         explicit Harness(const char *name, bool fresh = true) {
             dir = fresh ? freshDir(name) : fs::join(std::getenv("PS4IPTV_TEST_TMP") ? std::getenv("PS4IPTV_TEST_TMP") : ".", name);
@@ -210,6 +212,10 @@ namespace {
             c.syncEvery = 64 * 1024;
             c.spaceCheckEvery = 64 * 1024;
             c.torrentTransfer = [this](const TorrentJob &j) { return torrentFn ? torrentFn(j) : TorrentResult(); };
+            c.resolveLink = [this](const Item &i, const std::shared_ptr<std::atomic<bool>> &) {
+                asked.push_back(i.key);
+                return linkFn ? linkFn(i) : Link();
+            };
             c.torrentDiscard = [this](const Item &i) { discarded.push_back(i.key); };
             mgr.reset(new DownloadManager(c));
             mgr->setProfiles({creds()});
@@ -1507,4 +1513,120 @@ TEST(downloads_torrent_interrupted_resumes) {
     std::vector<Item> out;
     std::string note;
     CHECK(parseManifest(serializeManifest(items), out, &note) && out.empty() && !note.empty());
+}
+
+// ---------------------------------------------------------------------- 1.2.0: add-ons' direct links
+
+namespace {
+    const char *SECRET = "http://debrid.example/dl/SECRETKEY/film.mkv";
+
+    Item linkMovie(const std::string &id, double runtime = 300) {
+        Item it = Harness::movie(id);
+        it.profileId = "stremio-collection";
+        it.link = "00112233445566aa:8899aabbccddeeff";
+        it.sourceLabel = "1080p";
+        it.sourceDetail = "An add-on";
+        it.durationHint = runtime;
+        return it;
+    }
+
+    Link linkTo(const std::string &url) {
+        Link l;
+        l.ok = true;
+        l.url = url;
+        l.userAgent = "Agent/1";
+        l.headers = {"Referer: http://a.example/"};
+        return l;
+    }
+
+    Item linkItem(Harness &h, const std::string &id) {
+        Item out;
+        h.mgr->get(makeKey("stremio-collection", Kind::Movie, id), out);
+        return out;
+    }
+
+    std::string manifestOf(const std::string &dir) {
+        std::string all;
+        for (const char *name: {"downloads.json"}) {
+            std::string text;
+            if (fs::readFile(fs::join(fs::join(dir, "metadata"), name), text, 1 << 20)) {
+                all += text;
+            }
+        }
+        return all;
+    }
+}
+
+TEST(downloads_link_completes_and_its_address_is_never_kept) {
+    Harness h("dl-link-complete");
+    CHECK(h.mgr->load(true, nullptr));
+    h.linkFn = [](const Item &) { return linkTo(SECRET); };
+    CHECK(h.mgr->enqueue(linkMovie("tt1")) == DownloadManager::Enqueue::Added);     // no account needed
+    CHECK(h.mgr->step());
+    const Item d = linkItem(h, "tt1");
+    CHECK(d.state == State::Completed && d.isLink() && !d.isTorrent());
+    CHECK(h.asked.size() == 1 && h.transport.urls.size() == 1 && h.transport.urls[0] == SECRET);
+    CHECK_EQ(fs::fileSize(h.finalPath("tt1")), h.transport.size);
+    const std::string manifest = manifestOf(h.dir);
+    CHECK(!manifest.empty() && manifest.find("SECRETKEY") == std::string::npos && manifest.find("Referer") == std::string::npos);
+    Harness again("dl-link-complete", false);
+    CHECK(again.mgr->load(true, nullptr));
+    const Item back = linkItem(again, "tt1");
+    CHECK(back.state == State::Completed && back.link == d.link && back.sourceLabel == "1080p" && back.sourceDetail == "An add-on");
+}
+
+TEST(downloads_link_expired_is_asked_for_again_and_continues) {
+    Harness h("dl-link-expired");
+    CHECK(h.mgr->load(true, nullptr));
+    int n = 0;
+    h.linkFn = [&](const Item &) { return linkTo("http://host" + std::to_string(++n) + ".example/film.mkv"); };
+    h.transport.dropAfter = h.transport.size / 2;
+    h.mgr->enqueue(linkMovie("tt2"));
+    CHECK(h.mgr->step());
+    const int64_t have = linkItem(h, "tt2").downloadedBytes;
+    CHECK(have > 0 && linkItem(h, "tt2").state != State::Failed);
+    // the link was refused meanwhile: not a failure, the next attempt has a new one
+    h.transport.failCount = 1;
+    h.transport.failStatus = 403;
+    h.now += 1000;
+    h.mgr->step();
+    CHECK(linkItem(h, "tt2").state != State::Failed);
+    // another server, another ETag, the same size: what is there stays
+    h.transport.etag = "\"other\"";
+    h.now += 1000;
+    h.mgr->step();
+    CHECK(linkItem(h, "tt2").state == State::Completed);
+    CHECK(n == 3 && h.transport.offsets.back() == have && h.transport.ifRanges.back().empty());
+    std::string text;
+    CHECK(fs::readFile(h.finalPath("tt2"), text, 1 << 28) && text == content(0, h.transport.size));
+}
+
+TEST(downloads_link_gone_or_unanswered) {
+    Harness h("dl-link-gone");
+    CHECK(h.mgr->load(true, nullptr));
+    h.mgr->enqueue(linkMovie("tt3"));       // the add-ons did not answer: later again
+    CHECK(h.mgr->step());
+    CHECK(linkItem(h, "tt3").state != State::Failed && h.transport.urls.empty());
+    h.linkFn = [](const Item &) { Link l; l.gone = true; return l; };
+    h.now += 1000;
+    h.mgr->step();
+    CHECK(linkItem(h, "tt3").state == State::Failed && linkItem(h, "tt3").problem == Problem::HttpNotFound);
+    CHECK(h.transport.urls.empty());
+}
+
+TEST(downloads_link_status_clip_is_not_the_film) {
+    Harness h("dl-link-clip");
+    CHECK(h.mgr->load(true, nullptr));
+    h.linkFn = [](const Item &) { return linkTo(SECRET); };
+    h.mgr->enqueue(linkMovie("tt4", 7200));         // a two-hour film of a few bytes
+    CHECK(h.mgr->step());
+    CHECK(linkItem(h, "tt4").state == State::Failed && linkItem(h, "tt4").problem == Problem::NotAFilm);
+    CHECK(!fs::exists(h.finalPath("tt4")));
+    // without a length in the answer it is seen at the end
+    h.transport.sendLength = false;
+    h.mgr->enqueue(linkMovie("tt5", 0));
+    CHECK(h.mgr->step());
+    CHECK(linkItem(h, "tt5").problem == Problem::NotAFilm && !fs::exists(h.finalPath("tt5")) && !fs::exists(h.partPath("tt5")));
+    CHECK(startsAsText("\n<!DOCTYPE html>") && startsAsText("#EXTM3U\n") && startsAsText("{\"error\":1}") && !startsAsText("\x1A\x45\xDF\xA3"));
+    CHECK(problemFromKey(problemKey(Problem::NotAFilm)) == Problem::NotAFilm);
 }

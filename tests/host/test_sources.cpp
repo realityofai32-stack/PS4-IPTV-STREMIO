@@ -14,7 +14,6 @@
 #include "../../src/core/url.h"
 #include "../../src/downloads/selection.h"
 #include "../../src/i18n/i18n.h"
-#include "../../src/images/ambient.h"
 #include "../../src/iptv/stream_facts.h"
 #include "../../src/iptv/stremio.h"
 #include "../../src/player/stability.h"
@@ -409,9 +408,9 @@ TEST(source_rows_and_details_never_invent) {
     for (auto lang: {i18n::Language::English, i18n::Language::Turkish, i18n::Language::Spanish, i18n::Language::French,
                      i18n::Language::German, i18n::Language::Portuguese, i18n::Language::Russian}) {
         i18n::setLanguage(lang);
-        for (const char *k: {"source.lv.estimated", "source.f.console", "source.quality", "source.quality.hd",
+        for (const char *k: {"source.f.console", "source.quality.hd",
                              "source.ev.subs_title", "source.console_unknown", "source.quality_empty",
-                             "source.hint_details", "source.hint_list", "source.none"}) {
+                             "source.hint_list", "source.none"}) {
             CHECK(i18n::tr(k) != k);
         }
     }
@@ -470,62 +469,6 @@ TEST(vod_buffers_keep_the_memory_total) {
         CHECK_EQ(mib(vod, "demuxer-max-bytes") + mib(vod, "demuxer-max-back-bytes"), before);
         CHECK_EQ(mib(vod, "demuxer-max-bytes"), mib(live, "demuxer-max-bytes") + 32);
     }
-}
-
-TEST(ambient_edge_light_is_short_and_takes_the_artworks_colours) {
-    namespace A = images::ambient;
-    CHECK(A::tint({0, 0, 0}).strength == 0);
-    CHECK(A::tint({250, 250, 250}).strength <= 1 - A::PALE_CUT + 0.01f);   // no white cloud
-    CHECK(A::tint({40, 40, 42}).strength < 1);                             // dark artwork: less light
-    A::Tint red = A::tint({200, 40, 30}), blue = A::tint({30, 60, 190});
-    CHECK(red.r > red.g && red.r > red.b && blue.b > blue.r && blue.b > blue.g);
-    for (float v: {red.r, red.g, red.b, blue.r, blue.g, blue.b}) {
-        CHECK(v >= 0 && v <= 255);
-    }
-    CHECK(A::falloff(0) == 1 && A::falloff((float) A::REACH) == 0 && A::falloff(500) == 0);
-    CHECK(A::falloff(A::REACH / 2.0f) < 0.25f);   // most of it is close to the edge
-
-    // a poster that is orange on its left half and blue on its right half
-    images::Image img;
-    img.w = 120;
-    img.h = 180;
-    img.rgba.resize((size_t) img.w * (size_t) img.h * 4);
-    for (int y = 0; y < img.h; y++) {
-        for (int x = 0; x < img.w; x++) {
-            uint8_t *p = &img.rgba[((size_t) y * (size_t) img.w + (size_t) x) * 4];
-            const uint8_t orange[] = {220, 110, 30, 255}, blue8[] = {30, 70, 200, 255};
-            std::copy_n(x < img.w / 2 ? orange : blue8, 4, p);
-        }
-    }
-    images::EdgeColors e = images::edgeColors(img);
-    CHECK(e.left[5].r > 200 && e.right[5].b > 190 && e.top[0].r > 200 && e.top[11].b > 190);
-    for (auto size: {std::pair<int, int>{342, 513}, {380, 570}, {65, 65}, {20, 30}}) {
-        const int w = size.first, h = size.second, tw = w + 2 * A::MARGIN, th = h + 2 * A::MARGIN;
-        std::vector<uint8_t> px((size_t) tw * (size_t) th * 4, 77);
-        CHECK(A::edgeLight(e, w, h, 12, px.data(), tw * 4));
-        auto at = [&](int x, int y) { return &px[((size_t) y * (size_t) tw + (size_t) x) * 4]; };
-        int border = 0, strongest = 0;
-        for (int x = 0; x < tw; x++) {
-            border += at(x, 0)[3] + at(x, th - 1)[3];
-        }
-        for (int y = 0; y < th; y++) {
-            border += at(0, y)[3] + at(tw - 1, y)[3];
-            for (int x = 0; x < tw; x++) {
-                strongest = std::max<int>(strongest, at(x, y)[3]);
-            }
-        }
-        CHECK(border == 0);   // no rectangle around it
-        CHECK(strongest <= (int) (255 * (1 - (1 - A::MAX_ALPHA) * (1 - A::SHADOW_ALPHA))) + 2);
-        CHECK(at(tw / 2, th / 2)[3] == 0);   // nothing behind the poster's middle
-        if (w > 300) {
-            const uint8_t *l = at(A::MARGIN - 2, th / 2), *r = at(A::MARGIN + w + 1, th / 2);
-            CHECK(l[0] > l[2] && r[2] > r[0] && l[3] > 20 && r[3] > 20);
-            CHECK(at(A::MARGIN + w / 2, A::MARGIN - A::REACH - 2)[3] == 0);   // above: gone after REACH
-        }
-    }
-    images::EdgeColors black{};
-    std::vector<uint8_t> small(8);
-    CHECK(!A::edgeLight(black, 100, 100, 12, nullptr, 0) && !A::edgeLight(black, 100, 100, 12, small.data(), 4));
 }
 
 TEST(downloads_selection_follows_the_list) {

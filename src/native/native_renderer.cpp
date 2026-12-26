@@ -8,6 +8,7 @@
 #include "../platform/sdl_renderer_shutdown.h"
 #include "gl_shim.h"
 #include "screen.h"
+#include "../ui2/frame_stats.h"
 
 using namespace c2d;
 
@@ -43,7 +44,9 @@ SDL2Renderer::SDL2Renderer(const Vector2f &s) : GLRenderer(s) {
 void SDL2Renderer::flip(bool draw, bool inputs) {
     native::screen::beginDrawing();
     GLRenderer::flip(draw, inputs);
+    const double from = native::screen::seconds();
     native::screen::present();
+    ui2::presentSeconds() += native::screen::seconds() - from;
 }
 
 void SDL2Renderer::delay(unsigned int ms) { SDL_Delay(ms); }

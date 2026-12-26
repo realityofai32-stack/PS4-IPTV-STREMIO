@@ -2,6 +2,7 @@
 #include <unordered_map>
 
 #include "stream_choice.h"
+#include "stream_texts.h"
 #include "../torrent/magnet.h"
 #include "../iptv/stream_quality.h"
 
@@ -36,7 +37,7 @@ namespace streamchoice {
         static const size_t SHARE[CLASSES] = {3, 2, 2, 1, 1};
         std::vector<size_t> byClass[CLASSES];
         for (size_t i = 0; i < options.size(); i++) {
-            const int h = quality::parse(options[i].name, options[i].description, options[i].filename).height;
+            const int h = streamtexts::parse(options[i].name, options[i].description, options[i].filename).height;
             byClass[h >= 1440 ? UHD : h >= 1000 ? FHD : h >= 700 ? HD : h > 0 ? SD : UNKNOWN].push_back(i);
         }
         size_t next[CLASSES] = {};
@@ -167,7 +168,7 @@ namespace streamchoice {
                 return (double) (v.average > 0 ? v.average : v.bandwidth) / 1e6;
             }
         }
-        return quality::estimateMbps(quality::parse(o.name, o.description, o.filename),
+        return quality::estimateMbps(streamtexts::parse(o.name, o.description, o.filename),
                                      check != nullptr && check->size > 0 ? check->size : o.videoSize, c.runtimeSeconds);
     }
 
@@ -246,6 +247,22 @@ namespace streamchoice {
         return options.size();
     }
 
+    size_t wanted(const std::vector<sources::StreamOption> &options, const std::string &current, const std::string &picked,
+                  const Remembered *item, const Remembered *series) {
+        for (const std::string *key: {&current, &picked}) {
+            for (size_t i = 0; i < options.size() && !key->empty(); i++) {
+                if (pickKey(options[i]) == *key) {
+                    return i;
+                }
+            }
+        }
+        const std::string &chosen = current.empty() ? picked : current;
+        if (!chosen.empty() && (item == nullptr || item->addon + "\x1F" + item->key != chosen)) {
+            return options.size();
+        }
+        return continuing(options, item, series);
+    }
+
     bool remembersAny(const Remembered *item, const Remembered *series) {
         return item != nullptr || (series != nullptr && (!series->bingeGroup.empty() || !series->torrent.empty()));
     }
@@ -259,7 +276,7 @@ namespace streamchoice {
         r.limitMbps = c.reliability != nullptr ? c.reliability->limitMbps(c.now) : 0;
         r.languagePointsGiven = true;   // NEXT1-FIX1 §3: how sure each language is
         for (const auto &o: options) {
-            advertised.push_back(quality::parse(o.name, o.description, o.filename));
+            advertised.push_back(streamtexts::parse(o.name, o.description, o.filename));
             r.languagePoints.push_back(languageFacts(o, advertised.back(), c).points);
             std::vector<std::string> langs;
             for (const auto &s: o.subtitles) {

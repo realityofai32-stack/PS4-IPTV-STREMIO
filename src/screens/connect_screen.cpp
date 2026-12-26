@@ -15,6 +15,9 @@
 #include "../platform/clock.h"
 #include "../platform/log.h"
 
+#include "../ui2/ui2.h"
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using namespace iptv;
 
@@ -38,55 +41,7 @@ namespace {
                 previousId.clear();
             }
             ui::background(this);
-            auto *t = ui::label(this, tr("connect.title", {p.name}), theme::TITLE, 0, 230, ui::Weight::SemiBold);
-            t->setAlign(ui::Align::Center, theme::SCREEN_W);
-            t->setMaxWidth(1400);
-            auto *h = ui::label(this, screens::sourceLocation(p), theme::BODY, 0, 300, ui::Weight::Regular,
-                                theme::textSecondary());
-            h->setAlign(ui::Align::Center, theme::SCREEN_W);
-            h->setMaxWidth(1400);
-            const char *xtreamSteps[] = {"connect.step_account", "connect.step_live"};
-            const char *playlistSteps[] = {"connect.step_saved_playlist", "connect.step_download_playlist"};
-            const char *mediaSteps[] = {"connect.step_account", "connect.step_media"};
-            const char **names = p.isPlaylist() ? playlistSteps : !p.hasLive() ? mediaSteps : xtreamSteps;
-            float x = (theme::SCREEN_W - 760) / 2;
-            for (int i = 0; i < STEPS; i++) {
-                Step &s = steps[i];
-                float y = 400 + (float) i * 92;
-                s.bg = ui::box(this, FloatRect(x, y, 760, 76), theme::surface(), theme::RADIUS_SMALL);
-                s.spinner = new ui::Spinner(14);
-                s.spinner->setPosition(30, 31);
-                s.bg->add(s.spinner);
-                s.mark = ui::label(s.bg, "", theme::HEADING, 30, ui::Label::centerOffset(theme::HEADING, 76),
-                                   ui::Weight::SemiBold);
-                ui::label(s.bg, tr(names[i]), theme::BODY, 110, ui::Label::centerOffset(theme::BODY, 76),
-                          ui::Weight::SemiBold);
-                s.detail = ui::label(s.bg, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, 76),
-                                     ui::Weight::Regular, theme::textSecondary());
-                s.detail->setAlign(ui::Align::Right, 730);
-                s.detail->setMaxWidth(470);
-                setStep(i, State::Pending, "");
-            }
-            message = ui::label(this, "", theme::BODY, 0, 760, ui::Weight::Regular, theme::danger());
-            message->setAlign(ui::Align::Center, theme::SCREEN_W);
-            message->setMaxWidth(1300);
-            message->setMaxLines(3);
-            const char *labels[BUTTONS] = {"connect.continue_offline", "common.retry", "connect.edit_profile",
-                                           "connect.profiles"};
-            const float bw = 330;
-            const float gap = 24;
-            float bx = (theme::SCREEN_W - (BUTTONS * bw + (BUTTONS - 1) * gap)) / 2;
-            for (int i = 0; i < BUTTONS; i++) {
-                if (i == BTN_PROFILES && prev) {
-                    backText = tr("connect.back_to", {sourceswitch::shortName(prev->name, 18)});
-                }
-                const std::string text = i == BTN_PROFILES && prev ? backText : tr(labels[i]);
-                buttons[i] = new ui::Button(text, FloatRect(bx + (float) i * (bw + gap), 900, bw, 80),
-                                            i == BTN_OFFLINE);
-                buttons[i]->setVisibility(Visibility::Hidden);
-                add(buttons[i]);
-            }
-            hints = screens::hintBar(this, {{A::Back, tr("common.cancel")}});
+            build(prev);
         }
 
         ~ConnectScreen() override {
@@ -101,13 +56,12 @@ namespace {
 
         void tick(double now) override {
             accountTimeout(now);
-            bool changed = false;
-            for (auto &s: steps) {
-                if (s.state == State::Running) {
-                    changed |= s.spinner->tick(now);
-                }
+            if (now >= nextPictures) {       // again now and then: the network may come a moment after the start
+                nextPictures = now + 1;
+                ui2::wantHome(app, profile.id);
             }
-            if (changed) {
+            ui2::show(sweep, !failed);
+            if (sweep->tick(now)) {
                 redraw();
             }
         }
@@ -173,21 +127,69 @@ namespace {
 
         struct Step {
             RectangleShape *bg;
-            ui::Spinner *spinner;
-            ui::Label *mark;
             ui::Label *detail;
+            ui::Label *name;
+            ui::Pictogram *icon = nullptr;
             State state = State::Pending;
         };
+
+        // the source's name, a line that runs while something is asked, the steps under it
+        void build(const Profile *prev) {
+            namespace N = ui2::connect;
+            auto *t = ui::label(this, profile.name, theme::TITLE, N::X, N::TITLE_Y, ui::Weight::SemiBold, theme::textStrong());
+            t->setMaxWidth(1400);
+            auto *h = ui::label(this, screens::sourceTypeName(profile.type) + "  \xC2\xB7  " + screens::sourceLocation(profile), theme::BODY,
+                                N::X, N::TITLE_Y + 66, ui::Weight::Regular, theme::textSecondary());
+            h->setMaxWidth(1400);
+            sweep = new ui2::Sweep(this, N::X, N::SWEEP_Y, N::SWEEP_W);
+            const char *names[STEPS] = {profile.isPlaylist() ? "connect.step_saved_playlist" : "connect.step_account",
+                                        profile.isPlaylist() ? "connect.step_download_playlist" : !profile.hasLive() ? "connect.step_media" : "connect.step_live"};
+            for (int i = 0; i < STEPS; i++) {
+                Step &s = steps[i];
+                s.bg = ui::box(this, FloatRect(N::X, N::STEPS_Y + (float) i * N::STEP, 1400, N::STEP), theme::none(), 0);
+                s.name = ui::label(s.bg, tr(names[i]), theme::BODY, 42, 0);
+                s.detail = ui::label(s.bg, "", theme::LABEL, 42 + s.name->width() + 28, 4, ui::Weight::Regular, theme::textSecondary());
+                s.detail->setMaxWidth(900);
+                setStep(i, State::Pending, "");
+            }
+            message = ui::label(this, "", theme::BODY, N::X, N::STEPS_Y + STEPS * N::STEP + 24, ui::Weight::Regular, theme::danger());
+            message->setMaxWidth(1300);
+            message->setMaxLines(3);
+            if (prev != nullptr) {
+                backText = tr("connect.back_to", {sourceswitch::shortName(prev->name, 18)});
+            }
+            const std::string labels[BUTTONS] = {tr("connect.continue_offline"), tr("common.retry"), tr("connect.edit_profile"),
+                                                 prev != nullptr ? backText : tr("connect.profiles")};
+            float x = N::X;
+            for (int i = 0; i < BUTTONS; i++) {
+                buttons[i] = new ui::Button(labels[i], FloatRect(x, 850, 200, 68));
+                buttons[i]->fitWidth(160, 460);
+                buttons[i]->setPosition(x, 850);
+                ui2::show(buttons[i], false);
+                add(buttons[i]);
+                x += profile.isPlaylist() && i == BTN_OFFLINE ? 0 : buttons[i]->getSize().x + 12;   // no offline button there
+            }
+            hints = screens::hintBar(this, {{A::Back, tr("common.cancel")}});
+        }
 
         void setStep(int i, State state, const std::string &detail) {
             Step &s = steps[i];
             s.state = state;
-            s.spinner->setVisibility(state == State::Running ? Visibility::Visible : Visibility::Hidden);
-            s.mark->setText(state == State::Done ? "\xE2\x9C\x93" : state == State::Failed ? "!" : "");
-            s.mark->setColor(state == State::Done ? theme::success() : theme::danger());
+            const Color c = state == State::Done ? theme::success() : state == State::Failed ? theme::danger()
+                            : state == State::Running ? theme::textStrong() : theme::textMuted();
+            const ui::Pict pict = state == State::Done ? ui::Pict::Check : state == State::Failed ? ui::Pict::Alert : ui::Pict::More;
+            if (s.icon == nullptr || s.icon->kind() != pict) {
+                if (s.icon != nullptr) {
+                    s.bg->remove(s.icon);
+                    delete s.icon;
+                }
+                s.icon = new ui::Pictogram(pict, 26, c);
+                s.icon->setPosition(0, 6);
+                s.bg->add(s.icon);
+            }
+            s.icon->setColor(c);
+            s.name->setColor(c);
             s.detail->setText(detail);
-            s.detail->setColor(state == State::Failed ? theme::danger() : theme::textSecondary());
-            s.bg->setFillColor(state == State::Running ? theme::surfaceElevated() : theme::surface());
             redraw();
         }
 
@@ -468,6 +470,7 @@ namespace {
         std::string previousId;
         std::string backText;   // "Back to <previous source>"
         Step steps[STEPS];
+        ui2::Sweep *sweep = nullptr;
         ui::Label *message;
         ui::Button *buttons[BUTTONS];
         ui::HintBar *hints;
@@ -475,6 +478,7 @@ namespace {
         bool failed = false;
         std::string syncNote;
         bool waitingForAccount = false;   // NEXT4 §9: the Stremio account's answer is awaited (START_WAIT at most)
+        double nextPictures = 0;
         double accountDeadline = 0;
         std::shared_ptr<bool> alive = std::make_shared<bool>(true);
         bool offline = false;

@@ -76,7 +76,7 @@ namespace {
             q.headers = req.headers;
             q.range = std::to_string(pos) + "-" + std::to_string(pos + (int64_t) len - 1);
             q.maxBytes = len + 64 * 1024;
-            q.connectTimeoutMs = 10000;
+            q.connectTimeoutMs = 15000;
             q.totalTimeoutMs = 60000;
             q.stallTimeoutS = 15;
             q.retries = 1;

@@ -21,22 +21,15 @@
 #include "../platform/clock.h"
 #include "../platform/fs.h"
 
+#include "../ui2/ui2.h"
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using namespace iptv;
 using screens::VodItem;
 
 namespace {
 
-    namespace L = layout::downloads;
-
-    const float LIST_Y = L::LIST_Y;
-    const float LIST_H = L::LIST_H;
-    const float TAB_GAP = 12;
-    const float ROW_H = 132;
-    const float POSTER_W = 76;
-    const float POSTER_H = 114;
-    const float CHECK_W = 34;
-    const float CHECK_SHIFT = 62;    // the row's content moves right to make room for the check box
     const double REFRESH_EVERY = 0.25;
 
     const char *stateLabelKey(dl::State s) {
@@ -93,6 +86,8 @@ namespace {
                 return tr("download.problem.no_peers");
             case dl::Problem::TorrentInvalid:
                 return tr("download.problem.torrent_invalid");
+            case dl::Problem::NotAFilm:
+                return tr("download.problem.not_a_film");
             default:
                 return "";
         }
@@ -117,17 +112,19 @@ namespace {
     class DownloadsScreen : public Screen, public ui::ListView::Adapter {
     public:
         int navSection() const override { return (int) screens::Section::Downloads; }   // NEXT1-FIX1
+        bool atLeftEdge() const override { return !selection.active(); }
         explicit DownloadsScreen(App &a) : Screen(a) {
             ui::background(this);
-            ui::Label *title = screens::header(this, tr("downloads.title"), "", screens::Section::Downloads);
-            storage = new screens::HeaderContext(this, title);   // "0 B downloaded · 347 GB free" on the title line
-            for (int i = 0; i < 2; i++) {
-                tabs[i] = new ui::Chip("", theme::SAFE_X, L::TABS_Y, 0, L::TAB_H);
-                add(tabs[i]);
-            }
-            list = new ui::ListView(FloatRect(theme::SAFE_X, LIST_Y, theme::CONTENT_W, LIST_H), ROW_H, 4, this);
+            screens::header(this, tr("downloads.title"), "", screens::Section::Downloads);
+            storage = new screens::HeaderContext(this);   // "0 B downloaded · 347 GB free" on the title line
+            namespace D = ui2::downloads;
+            tabsLine = new ui2::Tabs(this, ui2::header::X, ui2::TABS_Y);
+            chosen = ui::label(this, "", theme::BODY, 0, ui2::TABS_Y, ui::Weight::SemiBold, theme::accentText());
+            chosen->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
+            list = new ui::ListView(FloatRect(ui2::header::X, D::Y, D::W, D::H), D::ROW, D::ROW_GAP, this);
             add(list);
-            empty = new ui::EmptyState(FloatRect(theme::SAFE_X, LIST_Y, theme::CONTENT_W, 420));
+            empty = new ui::EmptyState(FloatRect(ui2::header::X, 360, ui2::header::W, 300));
+            empty->setIcon(ui::Pict::Download);
             add(empty);
             hints = screens::hintBar(this, {});
             reload(true);
@@ -169,61 +166,15 @@ namespace {
         int count() override { return (int) shown.size(); }
 
         C2DObject *createRow(float w, float h) override {
-            Row r;
-            r.bg = new ui::RowFrame(w, h, 0);
-            r.poster = new ui::PosterView(FloatRect(18, (h - POSTER_H) / 2, POSTER_W, POSTER_H), theme::CAPTION);
-            r.check = ui::box(r.bg, FloatRect(22, (h - CHECK_W) / 2, CHECK_W, CHECK_W), theme::none(), theme::RADIUS_SMALL);
-            r.mark = ui::label(r.check, "\xE2\x9C\x93", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, CHECK_W),
-                               ui::Weight::SemiBold, theme::onAccent());
-            r.mark->setAlign(ui::Align::Center, CHECK_W);
-            r.poster->setCornersRadius(theme::RADIUS_SMALL);
-            r.bg->add(r.poster);
-            const float tx = 18 + POSTER_W + 28;
-            const float right = 620;
-            r.title = ui::label(r.bg, "", theme::BODY, tx, 22, ui::Weight::SemiBold);
-            r.title->setMaxWidth(w - tx - right - 24);
-            r.sub = ui::label(r.bg, "", theme::LABEL, tx, 62, ui::Weight::Regular, theme::textSecondary());
-            r.sub->setMaxWidth(w - tx - right - 24);
-            r.extra = ui::label(r.bg, "", theme::CAPTION, tx, 96, ui::Weight::Regular, theme::textMuted());
-            r.extra->setMaxWidth(w - tx - right - 24);
-            r.state = ui::label(r.bg, "", theme::LABEL, 0, 22, ui::Weight::SemiBold, theme::accentText());
-            r.state->setAlign(ui::Align::Right, w - 28);
-            r.state->setMaxWidth(right - 28);
-            r.barTrack = ui::box(r.bg, FloatRect(w - 28 - (right - 40), 64, right - 40, 8), theme::progressTrack(), 4);
-            r.barFill = ui::box(r.barTrack, FloatRect(0, 0, 8, 8), theme::accent(), 4);
-            r.detail = ui::label(r.bg, "", theme::CAPTION, 0, 88, ui::Weight::Regular, theme::textSecondary());
-            r.detail->setAlign(ui::Align::Right, w - 28);
-            r.detail->setMaxWidth(right - 28);
-            rows.push_back(r);
-            return r.bg;
+            return newRow(w, h);
         }
 
         void bindRow(C2DObject *obj, int index, bool, bool focused) override {
             const dl::Item &d = shown[(size_t) index];
             for (auto &r: rows) {
-                if (r.bg != obj) {
-                    continue;
+                if (r.bg == obj) {
+                    bindItem(r, d, focused, selection.has(d.key));
                 }
-                const bool checked = selection.has(d.key);
-                r.bg->setState(focused, checked);
-                const float shift = selection.active() ? CHECK_SHIFT : 0;
-                r.check->setVisibility(selection.active() ? Visibility::Visible : Visibility::Hidden);
-                r.check->setFillColor(checked ? theme::accent() : theme::none());
-                r.check->setOutlineColor(checked ? theme::accent() : focused ? theme::textStrong() : theme::textMuted());
-                r.check->setOutlineThickness(2);
-                r.mark->setVisibility(checked ? Visibility::Visible : Visibility::Hidden);
-                r.poster->setPosition(18 + shift, r.poster->getPosition().y);
-                const float tx = 18 + POSTER_W + 28 + shift;
-                for (ui::Label *l: {r.title, r.sub, r.extra}) {
-                    l->setPosition(tx, l->getPosition().y);
-                    l->setMaxWidth(r.bg->getSize().x - tx - 620 - 24);
-                }
-                std::shared_ptr<ImageSet> img = app.images().get(ImageKind::Poster, d.poster);
-                r.poster->set(titleOf(d), img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
-                r.title->setText(titleOf(d));
-                r.sub->setText(subtitleOf(d));
-                r.extra->setText(profileNote(d));
-                bindState(r, d);
             }
         }
 
@@ -231,6 +182,9 @@ namespace {
         void handleInput(const InputEvent &e) override {
             if (selection.active() && selectionInput(e)) {
                 return;
+            }
+            if ((e.button == PadButton::Left || e.button == PadButton::Right)) {
+                return;      // the tabs are L2 / R2's; Left opens the menu
             }
             switch (e.button) {
                 case PadButton::Up:
@@ -292,11 +246,77 @@ namespace {
         }
 
     private:
+        struct Row;
+
+        C2DObject *newRow(float w, float h) {
+            Row r;
+            const float right = w - 28;
+            r.bg = new ui::RowFrame(w, h);
+            r.check = ui::box(r.bg, FloatRect(40, (h - 36) / 2, 36, 36), theme::none(), theme::corner());
+            auto *tick = new ui::Pictogram(ui::Pict::Check, 26, theme::onAccent());
+            tick->setPosition(5, 5);
+            r.check->add(tick);
+            r.tick = tick;
+            r.tile = new ui2::Tile(r.bg, FloatRect(ui2::ROW_TEXT_X, 11, 67, 100), theme::CAPTION - 4);
+            r.title = ui::label(r.bg, "", theme::BODY, 132, 14, ui::Weight::SemiBold);
+            r.sub = ui::label(r.bg, "", theme::LABEL, 132, 52, ui::Weight::Regular, theme::textSecondary());
+            r.extra = ui::label(r.bg, "", theme::CAPTION, 132, 85, ui::Weight::Regular, theme::textMuted());
+            r.state = ui::label(r.bg, "", theme::LABEL, 0, 15, ui::Weight::SemiBold);
+            r.state->setAlign(ui::Align::Right, right);
+            r.state->setMaxWidth(560);
+            r.detail = ui::label(r.bg, "", theme::CAPTION, 0, 51, ui::Weight::Regular, theme::textMuted());
+            r.detail->setAlign(ui::Align::Right, right);
+            r.detail->setMaxWidth(620);
+            r.barTrack = ui::box(r.bg, FloatRect(right - 400, 94, 400, 4), theme::progressTrack(), 0);
+            r.barFill = ui::box(r.barTrack, FloatRect(0, 0, 4, 4), theme::accent(), 0);
+            rows.push_back(r);
+            return r.bg;
+        }
+
+        void bindItem(Row &r, const dl::Item &d, bool focused, bool checked) {
+            r.bg->setState(focused);
+            const bool selecting = selection.active();
+            const float shift = selecting ? 60 : 0, w = r.bg->getSize().x;
+            ui2::show(r.check, selecting);
+            r.check->setFillColor(checked ? theme::accent() : theme::none());
+            r.check->setOutlineColor(checked ? theme::accent() : theme::textMuted());
+            r.check->setOutlineThickness(2);
+            ui2::show(r.tick, checked);
+            r.tile->setPosition(ui2::ROW_TEXT_X + shift, 11);
+            r.tile->set(titleOf(d), app.images().get(ImageKind::Poster, d.poster));
+            r.tile->setDim(!focused);
+            float y = 0;
+            for (ui::Label *l: {r.title, r.sub, r.extra}) {
+                y = l->getPosition().y;
+                l->setPosition(132 + shift, y);
+                l->setMaxWidth(w - 132 - shift - 680);
+            }
+            r.title->setText(titleOf(d));
+            r.title->setColor(focused ? theme::textStrong() : theme::textPrimary());
+            r.sub->setText(subtitleOf(d));
+            bindState(r, d);
+            // why a transfer waits or failed stands under the title, its size at the right
+            const std::string note = profileNote(d);
+            const bool trouble = d.state != dl::State::Completed && d.state != dl::State::Downloading && d.problem != dl::Problem::None;
+            r.extra->setText(trouble ? problemText(d) : note);
+            r.extra->setColor(trouble && d.state == dl::State::Failed ? theme::danger() : theme::textMuted());
+            if (trouble) {
+                r.detail->setText(d.expectedBytes > 0 ? tr("download.size_of", {dl::formatBytes(d.downloadedBytes), dl::formatBytes(d.expectedBytes)})
+                                                      : dl::formatBytes(d.downloadedBytes));
+            }
+            r.detail->setColor(theme::textMuted());
+            const HistoryEntry *p = d.state == dl::State::Completed ? progressOf(d) : nullptr;
+            float part = d.state == dl::State::Completed ? (p && !p->watched && p->duration > 0 && progress::inProgress(*p)
+                                                            ? (float) (p->position / p->duration) : 0)
+                         : r.barFill->getSize().x / r.barTrack->getSize().x;
+            const bool known = d.state == dl::State::Completed ? part > 0 : d.downloadedBytes > 0 && d.expectedBytes > 0;
+            ui2::show(r.barTrack, known);
+            r.barFill->setSize(std::max(4.0f, std::round(400 * std::min(1.0f, part))), 4);
+        }
+
         struct Row {
             ui::RowFrame *bg;
-            ui::PosterView *poster;
             RectangleShape *check;   // the multi-selection's check box
-            ui::Label *mark;
             ui::Label *title;
             ui::Label *sub;
             ui::Label *extra;
@@ -304,6 +324,8 @@ namespace {
             RectangleShape *barTrack;
             RectangleShape *barFill;
             ui::Label *detail;
+            ui2::Tile *tile = nullptr;
+            ui::Pictogram *tick = nullptr;
         };
 
         // while selecting: true when the button was used (Up / Down go on as usual; the tabs, L2 / R2 and Left / Right,
@@ -518,16 +540,19 @@ namespace {
             if (suspended) {
                 line += "   \xC2\xB7   " + tr("downloads.paused_for_playback");
             }
-            storage->set(selection.active() ? i18n::count("downloads.selected", selection.count()) : "", line);
-            int counts[2] = {(int) active.size(), (int) done.size()};
-            const char *names[2] = {"downloads.tab_downloading", "downloads.tab_downloaded"};
-            float x = theme::SAFE_X - ui::Chip::PAD;   // the first tab's text starts at the margin
-            for (int i = 0; i < 2; i++) {
-                tabs[i]->setText(tr(names[i], {std::to_string(counts[i])}));
-                tabs[i]->setState(i == tab, false);
-                tabs[i]->setPosition(x, L::TABS_Y);
-                x += tabs[i]->width() + TAB_GAP;
+            if (ui2::PageHeader *head = ui2::PageHeader::of(this)) {
+                head->setNotice(line, false);
             }
+            chosen->setText(selection.active() ? i18n::count("downloads.selected", selection.count()) : "");
+            std::vector<ui2::Tabs::Tab> t2;
+            const char *keys[2] = {"downloads.tab_downloading", "downloads.tab_downloaded"};
+            for (int i = 0; i < 2; i++) {
+                const size_t n = i == 0 ? active.size() : done.size();
+                std::string name = tr(keys[i], {""});           // "Downloaded  {0}": the count is set apart
+                name.erase(name.find_last_not_of(' ') + 1);
+                t2.push_back({name, std::to_string(n), n == 0});
+            }
+            tabsLine->set(t2, tab);
             if (shown.empty()) {
                 empty->set(tr(tab == 0 ? "empty.downloads_active_title" : "empty.downloads_done_title"),
                            tab == 0 ? tr("downloads.empty_active", {screens::keyName(A::Download)})
@@ -561,7 +586,6 @@ namespace {
             } else if (d) {
                 h.push_back({A::Options, tr("downloads.options")});
             }
-            h.push_back({A::Page, tr("downloads.switch_tab")});   // NEXT2 §5: the page's tabs
             h.push_back({A::Tabs, tr("nav.sections")});           // the navigation (App::switchSection)
             h.push_back({A::Back, tr("common.back")});
             hints->setHints(h);
@@ -703,8 +727,9 @@ namespace {
             app.push(screens::makeVodPlayer(app, {it}, 0, resume));
         }
 
+        ui2::Tabs *tabsLine = nullptr;
+        ui::Label *chosen = nullptr;
         screens::HeaderContext *storage;
-        ui::Chip *tabs[2];
         ui::ListView *list;
         ui::EmptyState *empty;
         ui::HintBar *hints;

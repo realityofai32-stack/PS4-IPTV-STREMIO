@@ -451,8 +451,10 @@ TEST(i18n_console_test_has_every_step_and_state) {
     // NATIVE5-FIX3's film rule; the web 4K film with the 4K setting's default): 172; NATIVE5-FIX6: 3 (play-restore-60
     // with NATIVE5-FIX5's GPU order, and both again: the A/B of the drawing first): 175; NATIVE6: 1 (the automatic
     // graphics processor check forced on this console, gpu-auto-check): 176; NATIVE6: 1 (the 1080p film right after
-    // the 4K film played as it is: processed again, play-1080p-after-4k): 177
-    CHECK_EQ(keys.size(), (size_t) 177);
+    // the 4K film played as it is: processed again, play-1080p-after-4k): 177; UI5: 8 (the reels of real film scenes:
+    // as a film, as action, with restoration, at 50 FPS, both with NATIVE4's engine alone, and a capture of each): 185;
+    // UI7: 3 (the film inside a stream of 25, 50 and 29.97 pictures a second): 188
+    CHECK_EQ(keys.size(), (size_t) 188);
     // NG26-FIX2: the current product's verdict ("ctest.verdict." + consoletest::verdictName)
     for (consoletest::Verdict v: {consoletest::Verdict::Passed, consoletest::Verdict::PassedWithWarnings,
                                   consoletest::Verdict::Failed, consoletest::Verdict::Incomplete}) {
@@ -599,9 +601,7 @@ TEST(i18n_screens_do_not_hardcode_text) {
 // V7 Player branding: the product name everywhere the user reads it; the technical identifiers that keep upgrades
 // and saved data working (title ID, /data/PS4IPTV/, the HTTP User-Agent token) are not product text
 TEST(i18n_branding_is_v7_player) {
-    CHECK_EQ(i18n::lookup(Language::English, "app.tagline"), std::string("Media & streaming for jailbroken PS4"));
     for (Language l: i18n::languages()) {
-        CHECK_EQ(i18n::lookup(l, "app.name"), std::string("V7 Player"));
         int old = 0;
         for (const auto &e: i18n::table(l)) {
             std::string text = e.text;

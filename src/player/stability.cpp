@@ -16,6 +16,10 @@ const char *stabilityName(StabilityPreset p) {
 
 namespace stability {
 
+    double networkTimeout(StabilityPreset p) {
+        return p == StabilityPreset::Fast ? 8 : p == StabilityPreset::MaxStability ? 25 : 15;   // as below
+    }
+
     Options mpvOptions(StabilityPreset p) {
         // mpv options (mpv 0.34.1):
         //   cache                 demux packet cache on for every stream (default "auto" = network streams)

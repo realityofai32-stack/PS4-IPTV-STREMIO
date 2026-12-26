@@ -1,0 +1,40 @@
+# Live TV: groups, channels, the guide of the focused channel
+wait 5
+press r1
+wait 0.6
+press r1
+wait 2.5
+shot live
+press down 2
+wait 2.5
+shot live-third
+press r2 2
+wait 2
+shot live-group
+press left
+wait 0.5
+shot live-groups
+press options
+wait 0.8
+shot live-options
+press o
+wait 0.6
+press right
+wait 0.4
+press x
+wait 5
+shot live-player
+press left
+wait 1.2
+shot live-player-list
+press left
+wait 0.8
+shot live-player-groups
+press o
+wait 0.5
+press o
+wait 0.5
+press right
+wait 1.5
+shot live-player-guide
+quit

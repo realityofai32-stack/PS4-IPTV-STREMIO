@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -41,6 +42,9 @@ namespace {
         std::thread::id owner = std::this_thread::get_id();
         int live = 0, created = 0, failCreateFrom = -1, failShareFrom = -1, shared = 0;
         bool wrongThread = false, badRelease = false;
+        double film = 0;       // UI7: this many film pictures a second in the stream: the others repeat, encoded again
+        int flashAt = -1;      // UI3B: this picture has another texture in most of it
+        std::chrono::milliseconds pause{0};   // before each picture (a live stream's own pace)
         bool blocky = false;   // NG18-FIX1: sources as a starved encoder's (flat 8x8 blocks): measured as degraded
         std::set<void *> frames;
         int w, h;
@@ -138,7 +142,27 @@ namespace {
         double time;
         const Buffer *pixels;   // identity
         uint64_t hash;
+        double place = 0;       // World::film: how far the pan is, in film pictures
     };
+
+    // where the pan of scene() is in this picture: the best match near `about`
+    double placeOf(const Plane &p, double about) {
+        double best = 1e18, at = 0;
+        for (double n = about - 2.5; n < about + 2.5; n += 0.05) {
+            double sum = 0;
+            for (int y = 20; y < p.height - 20; y += 9) {
+                for (int x = 20; x < p.width - 20; x += 3) {
+                    const double v = 112 + 50 * std::sin((x + 5 * n) * 0.09) + 40 * std::sin(y * 0.07 + (x + 5 * n) * 0.031);
+                    sum += std::fabs(v - p.row(y)[x]);
+                }
+            }
+            if (sum < best) {
+                best = sum;
+                at = n;
+            }
+        }
+        return at;
+    }
 
     uint64_t hashOf(const Image &img) {
         uint64_t h = 1469598103934665603ull;
@@ -164,6 +188,9 @@ namespace {
             if (what == V7VIDEO_FRAME) {
                 auto *f = static_cast<Frame *>(frame);
                 out.push_back({f->time, f->pixels.get(), hashOf(f->pixels->image())});
+                if (world.film > 0) {
+                    out.back().place = placeOf(f->pixels->image().p[0], f->time * world.film);
+                }
                 world.api.release(frame);
             } else if (what == V7VIDEO_END) {
                 CHECK(next == count);
@@ -173,7 +200,33 @@ namespace {
             }
             if (next < count && session.wantsInput()) {
                 change(next);
-                auto pixels = scene(world.w, world.h, next);
+                const int shown = world.film > 0 ? (int) std::floor(next / fps * world.film + 1e-6) : next;
+                auto pixels = scene(world.w, world.h, shown);
+                if (world.film > 0) {   // never the same bytes: what an encoder adds
+                    uint32_t v = 5 + (uint32_t) next;
+                    const Plane &y = pixels->image().p[0];
+                    for (int j = 0; j < y.height; j++) {
+                        for (int i = 0; i < y.width; i++) {
+                            v = v * 1664525u + 1013904223u;
+                            y.row(j)[i] = (uint8_t) (y.row(j)[i] + (v >> 31));
+                        }
+                    }
+                }
+                if (world.pause.count() > 0) std::this_thread::sleep_for(world.pause);
+                if (next == world.flashAt) {
+                    const Plane &y = pixels->image().p[0];
+                    uint32_t v = 99;
+                    for (int by = 0; by < y.height; by += 4) {      // 20 brighter, with a texture of its own
+                        for (int bx = 0; bx < y.width * 3 / 4; bx += 4) {
+                            v = v * 1664525u + 1013904223u;
+                            const int more = (int) (v >> 24) * 30 / 256 + 5;
+                            for (int i = 0; i < 16; i++) {
+                                uint8_t &q = y.row(by + i / 4)[bx + i % 4];
+                                q = (uint8_t) std::min(235, q + more);
+                            }
+                        }
+                    }
+                }
                 if (world.blocky) {   // each 8x8 block of brightness its mean
                     const Plane &y = pixels->image().p[0];
                     for (int by = 0; by + 8 <= y.height; by += 8) {
@@ -194,6 +247,7 @@ namespace {
     struct TwinRestorer : Restorer {
         std::atomic<int> calls{0};
         std::atomic<bool> works{true};
+        std::atomic<int> slowCalls{0};   // this many of the first ones take 150 ms
 
         bool restore(const RestoreJob &j, const Stop *stop) override {
             if (!works || (stop != nullptr && stop->load()) || j.from.key == 0 || !j.strength.any()) return false;
@@ -203,7 +257,7 @@ namespace {
                 out[c] = {j.out.p[c].data, j.out.p[c].stride};
             }
             restoration::restorePicture(in, out, j.from.width(), j.from.height(), j.strength);   // NG18-FIX1: whole
-            calls++;
+            if (calls++ < slowCalls) std::this_thread::sleep_for(std::chrono::milliseconds(150));
             return true;
         }
 
@@ -547,6 +601,96 @@ TEST(restoration_in_the_session_every_picture_or_none) {
               && twin.calls == calls + 30);
     }
     Control::get().setRestorer(nullptr);
+}
+
+// UI3B: one picture in which most of the scene has no partner in its neighbours (a muzzle flash in the dark): the engine
+// decides not to draw between them and the source pictures are shown. Counted as that, not as pictures that were missed
+// (ng17-flashes: 10 "missed" in five console runs with none late)
+TEST(enhance_session_a_flash_is_not_a_missed_picture) {
+    for (int threads: {0, 3}) {
+        TaskPool pool(threads);
+        World world(320, 192);   // small: every pair in time under the sanitizers too
+        world.flashAt = 12;
+        begin(wish(Smooth::Fixed60));
+        Control::get().holdSelection(true);   // the engine of the console (here nothing else would choose it)
+        auto out = play(world, pool, 24, 30, [](int) {});
+        Control::get().holdSelection(false);
+        const Stats st = Control::get().stats();
+        CHECK(inOrder(out) && st.output == out.size() && st.generated > 20);
+        CHECK(st.differentSubstitutes >= 1 && st.cuts == 0 && st.repeated == st.differentSubstitutes);
+        CHECK(st.missed() == 0 && st.lateReplaced == 0);
+    }
+    Stats s;   // what is neither a cut nor too different was missed
+    s.repeated = 9;
+    s.cutSubstitutes = 4;
+    s.differentSubstitutes = 3;
+    CHECK(s.missed() == 2);
+    s.differentSubstitutes = 6;
+    CHECK(s.missed() == 0);
+}
+
+// UI3B: a live stream's first restorations are slow (compared with the processor's): nothing is on the screen yet, so the
+// first picture waits for its own instead of going out without (play-restore-live, play-50-restore-live). Later ones do
+// not wait that long
+TEST(enhance_session_first_live_picture_is_restored) {
+    for (const int slow: {1, 100}) {
+        TaskPool pool(3);
+        World world(320, 180);
+        world.blocky = true;
+        world.pause = std::chrono::milliseconds(40);   // a live stream's own pace
+        Settings live = wish(Smooth::Off, true);
+        live.live = true;
+        begin(live);
+        twin.calls = 0;
+        twin.slowCalls = slow;
+        auto out = play(world, pool, 25, 10, [](int) {});
+        const Stats st = Control::get().stats();
+        CHECK(inOrder(out) && out.size() == 10);
+        CHECK(slow == 1 ? st.unrestored == 0 && st.restored == 10 : st.unrestored > 0);   // always slow: shown without
+        twin.slowCalls = 0;
+    }
+    Control::get().setRestorer(nullptr);
+}
+
+// UI7: film in a faster stream: the pan moves by the same way from one shown picture to the next, whatever the stream
+TEST(enhance_session_film_in_a_faster_stream_moves_evenly) {
+    TaskPool pool(3);
+    for (const auto &[film, stream]: std::vector<std::pair<double, double>>{{24, 30}, {25, 50}, {24, 60}, {24, 25}}) {
+        World world(320, 180);
+        world.film = film;
+        begin(wish(Smooth::Fixed60));
+        const int count = (int) (stream * (stream < 26 ? 7 : 3));
+        auto out = play(world, pool, stream, count, [](int) {});
+        const Stats st = Control::get().stats();
+        CHECK(inOrder(out) && st.input == (uint64_t) count && std::fabs(st.filmFps - film) < 0.05);
+        CHECK(std::fabs(st.sourceFps - film) < 0.05 && st.idle == Idle::None);
+        // after it was found (24 in 25: three repeats) nothing halts and nothing leaps
+        const double from = stream < 26 ? 4 : 1, to = count / stream - 0.3, step = film / 59.94;
+        double least = 9, most = 0;
+        size_t n = 0;
+        for (size_t i = 1; i < out.size(); i++) {
+            if (out[i - 1].time > from && out[i].time < to) {
+                const double moved = out[i].place - out[i - 1].place;
+                least = std::min(least, moved);
+                most = std::max(most, moved);
+                n++;
+                CHECK(out[i].time - out[i - 1].time < 0.0168);
+            }
+        }
+        if (!(least > step * 0.6 && most < step * 1.4)) {
+            std::printf("    %.0f in %.0f: steps %.2f to %.2f film pictures, even would be %.2f\n", film, stream, least, most, step);
+        }
+        CHECK(n > 60 && least > step * 0.6 && most < step * 1.4);
+        CHECK(st.leftOut > 0 && st.stillPairs == 0);
+    }
+    // a true stream is left alone
+    World world(320, 180);
+    for (const double fps: {24.0, 25.0, 30.0, 50.0, 60.0}) {
+        begin(wish(Smooth::Fixed60));
+        auto out = play(world, pool, fps, (int) (fps * 2), [](int) {});
+        const Stats st = Control::get().stats();
+        CHECK(inOrder(out) && st.leftOut == 0 && st.filmFps == 0);
+    }
 }
 
 // Next cycle §12 (owner 2026-12-15: keep what is reliable at other speeds). The filter plans in screen time: at 0.5x a

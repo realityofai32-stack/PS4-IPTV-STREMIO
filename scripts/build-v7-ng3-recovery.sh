@@ -4,7 +4,7 @@
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tc="$repo/toolchain"
-[[ $# == 2 || $# == 3 ]] || { echo "usage: $0 <new output directory> <isolated FFmpeg prefix> [NG4|NG5|NG6|NG7|NG8|NG9|NG10|NG11|NG12|NG13|NG13FIX1|NG13FIX2|NG13FIX3|NG14FIX3|NG15|NG16|NG16FIX1|NG17|NG17FIX1|NG17FIX2|NG17FIX3|NG17FIX4|NG18|NG18FIX1|NG18FIX2|NG18FIX3|NG18FIX4|NG18FIX5|NG19|NG19FIX1|NG20|NG20FIX1|NG20FIX2|NG21|NG22|NG23|NG24|NG25|NG26|NG26FIX1|NG26FIX2|NG27|NG27FIX1|NG28|NG28FIX1|NG28FIX1A|NG28FIX1B|NG28FIX1S|NG28FIX1R|NG28FIX1K|NG28FIX1K2|NG28FIX1K3|NEXT1|NEXT1FIX1|NEXT2|NEXT3|NEXT4|NATIVE3|NATIVE4|NATIVE5|NATIVE5FIX1|NATIVE5FIX2|NATIVE5FIX3|NATIVE5FIX4|NATIVE5FIX5|NATIVE5FIX6|NATIVE6]" >&2; exit 2; }
+[[ $# == 2 || $# == 3 ]] || { echo "usage: $0 <new output directory> <isolated FFmpeg prefix> [NG4|NG5|NG6|NG7|NG8|NG9|NG10|NG11|NG12|NG13|NG13FIX1|NG13FIX2|NG13FIX3|NG14FIX3|NG15|NG16|NG16FIX1|NG17|NG17FIX1|NG17FIX2|NG17FIX3|NG17FIX4|NG18|NG18FIX1|NG18FIX2|NG18FIX3|NG18FIX4|NG18FIX5|NG19|NG19FIX1|NG20|NG20FIX1|NG20FIX2|NG21|NG22|NG23|NG24|NG25|NG26|NG26FIX1|NG26FIX2|NG27|NG27FIX1|NG28|NG28FIX1|NG28FIX1A|NG28FIX1B|NG28FIX1S|NG28FIX1R|NG28FIX1K|NG28FIX1K2|NG28FIX1K3|NEXT1|NEXT1FIX1|NEXT2|NEXT3|NEXT4|NATIVE3|NATIVE4|NATIVE5|NATIVE5FIX1|NATIVE5FIX2|NATIVE5FIX3|NATIVE5FIX4|NATIVE5FIX5|NATIVE5FIX6|NATIVE6|UI2A|UI2B|UI2C|UI2D|UI3A|UI4A|UI5A|UI6A|UI7A|UI8A|UI9A|UI10A|UI3B]" >&2; exit 2; }
 generation="${3:-NG3F}"
 case "$generation" in
     NG3F) player_version=0.5.3 ;;
@@ -60,10 +60,21 @@ case "$generation" in
     NG26FIX1) player_version=0.9.6 ;;  # the player only: NG26 unchanged + FFmpeg's HTTPS host check for IP-literal hosts (FFmpeg 57a2e704; NG26-FIX1's FFmpeg prefix, NG23's libmpv)
     NG26) player_version=0.9.5 ;;      # the player only: NG25 + the compact playback info, settings and player menus simplified, the clock, the subtitle preview drawn by libass as playback draws it (subtitle_render), consumer builds without engineering screens (NG23's libmpv, NG20-FIX1's FFmpeg prefix)
     NG24) player_version=0.9.3 ;;      # the player only: NG23 + an exact seek after an audio track change while a network film plays (A/V desync and drops on the console), the subtitle drawing and heap probe (link wraps), font choices no longer reported as missing glyphs (NG23's libmpv, NG20-FIX1's FFmpeg prefix)
-    # SYNC1 / SYNC1FIX1 / SYNC1VAL (Smart Subtitle Sync, private): discontinued 2026-12-15, built from the tree archived in
-    # build/checkpoint-v7-sync1val (source/working-tree-2026-12-15.tar.xz), never from this one
     NATIVE5FIX5) player_version=0.9.9 ;;   # PRIVATE engineering only: NATIVE5-FIX4 + NATIVE5's drawing in its own GPU program (NATIVE4's drawing back to its 48 registers), the capture steps' held Selection reset per step, the GPU's busy share and a loop-filter decoding measurement
     NATIVE5FIX6) player_version=0.9.9 ;;   # PRIVATE engineering only: NATIVE5-FIX5 + the drawing first on the GPU (search and restoration wait while pictures send their slices), the last of 3's measurement and the restore-60 A/B with NATIVE5-FIX5's order, SIGPIPE ignored (a write to a closed connection killed the app), the user's retry of hardware decoding from the settings
+    UI2A) player_version=0.9.9 ;;          # PRIVATE engineering only: 1.1.1 + the new interface (V7_UI2: src/ui2): page header, side menu, source picker, the interface measurement; the old one can be chosen in Settings > Advanced; engines, libmpv and FFmpeg as 1.1.1
+    UI2B) player_version=0.9.9 ;;          # PRIVATE engineering only: UI2A + every other page of the new interface (home, Discover, films, series, details, Live TV, favourites, search, downloads, local media, settings, sources, both players, the opening page); engines, libmpv and FFmpeg as 1.1.1
+    UI2C) player_version=0.9.9 ;;          # PRIVATE engineering only: UI2B + soft-edged shapes, one axis for every mark, movements between and inside the pages, the favourites' channel panel, a source's texts read once by the workers, a reconnect that waits for the stream chosen; engines, libmpv and FFmpeg as 1.1.1
+    UI2D) player_version=0.9.9 ;;          # PRIVATE engineering only: UI2C + the owner's 17 points (landscape pictures only, the title face, categories and orders beside the posters, the player's panels, patience and the receive buffer)
+    UI3A) player_version=0.9.9 ;;          # PRIVATE engineering only: UI2D as the only interface (no old look, no switch), Home's pictures ready at the start and the next pages' fetched at the connection's pace, shutters whole under Motion smoothing
+    UI3B) player_version=0.9.9 ;;          # PRIVATE engineering only: UI3A + the shutter rule's cost cut (same vectors), the first live picture restored, pictures not made on purpose told from missed ones, lists that give way to playback, the source list built in parts, the next episode's picture on its card
+    UI4A) player_version=0.9.9 ;;          # PRIVATE engineering only: UI3B + eight themes with a page to look around in, the next episode's card beside an upright cover, the next made picture begun while the graphics processor draws (same pictures)
+    UI5A) player_version=0.9.9 ;;          # PRIVATE engineering only: UI4A + twelve themes with their own light, Validation on real film scenes with a table of every made picture, Selection up to 1080p30, the internet speed setting
+    UI6A) player_version=0.9.9 ;;          # PRIVATE engineering only: UI5A + a film's queue of half a second, twelve themes each with its own scene, title face, frame and mark, their colours changed within them
+    UI7A) player_version=0.9.9 ;;          # PRIVATE engineering only: UI6A + a film inside a faster stream found and smoothed, ten themes anew with living light, the stream alone on the connection
+    UI8A) player_version=0.9.9 ;;          # PRIVATE engineering only: UI7A + films over HTTP(S) read by the app itself (network/film_stream), a resume at its key picture, less in hand before a fast start, sources asked for once
+    UI9A) player_version=0.9.9 ;;          # PRIVATE engineering only: UI8A + long pieces from servers that close after every answer, libcurl on the console's real clock with limits for slow lines, Selection gives way while the queue still holds something
+    UI10A) player_version=0.9.9 ;;         # PRIVATE engineering only: UI9A + a video at its own rate keeps its rhythm on the screen (native/steady.h), a film's start is queued, a closing server on a slow line is asked near the reader first
     NATIVE6) player_version=0.9.9 ;;       # PRIVATE engineering only: NATIVE5-FIX6 without the drawing first + restore-60's room and frame pool, nothing above 1080p processed, hardware decoding's three-strike rule, the graphics processor's automatic check by parts, Settings simplified, the Stremio account's watched episodes and safe sync
     NATIVE5FIX4) player_version=0.9.9 ;;   # PRIVATE engineering only: NATIVE5-FIX3 + the film gate (NATIVE4's engine in the grace after a start or a seek; Selection only for a source it keeps up with and a queue with room, early back to NATIVE4, no swinging, no probes), 4K Original by default (setting Motion smoothing for 4K), 4K's give-way on mpv's drops and slow playback for the rest of the video, decoder+vo frame dropping on the native path, the NATIVE4-only / FIX3 A/B steps, the real film in software-4k; NATIVE5's libmpv
     NATIVE5FIX3) player_version=0.9.9 ;;   # PRIVATE engineering only: NATIVE5-FIX2 + the per-pair deadline choice from a tail-aware Selection time budget with timed probes (no lock-in), smoothing that gives way on sources larger than 1080p when even NATIVE4's engine misses, the top navigation's icons and source chip highlighted as its tabs, the web 4K film and Dolby Atmos (JOC) validation steps; NATIVE5's libmpv
@@ -81,7 +92,7 @@ case "$generation" in
 esac
 # the native path's generations (V7_NATIVE): NATIVE3, NATIVE4, NATIVE5, NATIVE5-FIX1 and NATIVE5-FIX2
 native=0
-[[ "$generation" == NATIVE[345] || "$generation" == NATIVE5FIX1 || "$generation" == NATIVE5FIX2 || "$generation" == NATIVE5FIX3 || "$generation" == NATIVE5FIX4 || "$generation" == NATIVE5FIX5 || "$generation" == NATIVE5FIX6 || "$generation" == NATIVE6 ]] && native=1
+[[ "$generation" == NATIVE[345] || "$generation" == NATIVE5FIX1 || "$generation" == NATIVE5FIX2 || "$generation" == NATIVE5FIX3 || "$generation" == NATIVE5FIX4 || "$generation" == NATIVE5FIX5 || "$generation" == NATIVE5FIX6 || "$generation" == NATIVE6 || "$generation" == UI2A || "$generation" == UI2B || "$generation" == UI2C || "$generation" == UI2D || "$generation" == UI3A || "$generation" == UI4A || "$generation" == UI5A || "$generation" == UI6A || "$generation" == UI7A || "$generation" == UI8A || "$generation" == UI9A || "$generation" == UI10A || "$generation" == UI3B ]] && native=1
 out="$(realpath -m "$1")"
 ff="$(realpath "$2")"
 mkdir "$out"
@@ -100,7 +111,7 @@ if [[ "$generation" == NG19 || "$generation" == NG19FIX1 || "$generation" == NG2
     # NEXT1 (P6 §11.1): NG23's libmpv + Windows-1255 / 1256 / 1257 for embedded text tracks (sd_ass-next1.patch)
     [[ "$generation" == NEXT1 || "$generation" == NEXT1FIX1 || "$generation" == NEXT2 || "$generation" == NEXT3 || "$generation" == NEXT4 || "$native" == 1 ]] && mpv_mode=NEXT1
     [[ "$native" == 1 ]] && mpv_mode=NATIVE   # NEXT1's + the v7native render API (vo_libmpv-native.patch)
-    [[ "$generation" == NATIVE5 || "$generation" == NATIVE5FIX1 || "$generation" == NATIVE5FIX2 || "$generation" == NATIVE5FIX3 || "$generation" == NATIVE5FIX4 || "$generation" == NATIVE5FIX5 || "$generation" == NATIVE5FIX6 || "$generation" == NATIVE6 ]] && mpv_mode=NATIVE5     # NATIVE's + Dolby Vision recognised in demux.c (demux-native5.patch)
+    [[ "$generation" == NATIVE5 || "$generation" == NATIVE5FIX1 || "$generation" == NATIVE5FIX2 || "$generation" == NATIVE5FIX3 || "$generation" == NATIVE5FIX4 || "$generation" == NATIVE5FIX5 || "$generation" == NATIVE5FIX6 || "$generation" == NATIVE6 || "$generation" == UI2A || "$generation" == UI2B || "$generation" == UI2C || "$generation" == UI2D || "$generation" == UI3A || "$generation" == UI4A || "$generation" == UI5A || "$generation" == UI6A || "$generation" == UI7A || "$generation" == UI8A || "$generation" == UI9A || "$generation" == UI10A || "$generation" == UI3B ]] && mpv_mode=NATIVE5     # NATIVE's + Dolby Vision recognised in demux.c (demux-native5.patch)
     bash "$repo/scripts/mpv-ps4/build-libmpv-v7.sh" "$out/libmpv" "$mpv_mode" > "$out/libmpv.log" 2>&1 || { tail -20 "$out/libmpv.log"; exit 1; }
     mpv_args=(-DPS4IPTV_MPV_LIBRARY="$out/libmpv/libmpv.a")
 fi
@@ -116,6 +127,9 @@ fi
 export SOURCE_DATE_EPOCH="$(date -u +%s)"
 export OPENORBIS="$tc/pacbrew/opt/pacbrew/ps4/openorbis"
 export OO_PS4_TOOLCHAIN="$OPENORBIS"
+# PkgTool unpacks itself: into its own folder of this build (a stale copy in /var/tmp made packaging fail)
+mkdir "$out/dotnet"
+export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$out/dotnet"
 audit="$repo/tests/v7-ng3-recovery"
 
 python3 -I "$audit/build_inputs.py" "$ff" "$generation" > "$out/build-inputs.json"

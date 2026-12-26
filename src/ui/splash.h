@@ -36,6 +36,9 @@ namespace ui {
     public:
         explicit Splash(const palette::Accent &accent);
 
+        // the monogram goes from the start image's place to its own, a line runs under it
+        void setPlain();
+
         // the picture at `now` (seconds, App's clock); the first call is the animation's t = 0
         void tick(double now);
 
@@ -55,6 +58,10 @@ namespace ui {
         double fadeLength = 0;
         float stillOpacity = -1;           // opacity the static meshes were last uploaded with
         bool gone = false;
+        void tickPlain(double t, float opacity);
+
+        bool plain = false;
+        palette::Rgba ink{};
     };
 }
 

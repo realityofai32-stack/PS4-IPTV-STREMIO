@@ -144,19 +144,43 @@ namespace enhance {
     //   - back to Selection once, after HOLD s, only if NATIVE4's pairs kept that time plus ADMIT_SLACK periods of
     //     lead for PROMOTE_WINDOW s; a second step back keeps NATIVE4's engine for the rest of the video (no swinging).
     //     Nothing is ever made to measure Selection meanwhile (no probes: no cost to the others).
+    // UI5: that kept every 1080p film on NATIVE4's engine, whose holes and torn edges a viewer sees though nothing is
+    // dropped (tests/v7-film: torn edges 0.113 per mille of the pixels against Selection's 0.042, on hard clips), and one
+    // short moment at the start cost a 800p film 30 s and more of it. The UI4A console run measured what Selection costs
+    // since NATIVE5-FIX5 / UI4A: its choice 1.7 ms of the graphics processor a picture (800p; the drawing takes the same
+    // as NATIVE4's), the workers 14-34 % busy at 1080p. So the measured room decides, not the source's size:
+    //   - up to 1080p30 without restoration, up to 1080p25 with it;
+    //   - Selection gives way at DEMOTE_SLACK as before a picture is missed, for HOLD_FIRST s; each time soon after it came
+    //     back twice as long (at most HOLD_LONGEST), after a missed picture at least HOLD_MISSED. It comes back whenever
+    //     NATIVE4's pairs had the room for PROMOTE_WINDOW s. The engines' pictures differ too little to be seen changing.
+    // UI9: it gave way too late. The UI8A console run missed pictures in bursts (play-film-all 17, play-gpu-all 28,
+    // play-50-restore 4, all passed before UI5), each just when Selection gave way: half a period of slack was left
+    // then, while up to five Selection pairs of 189-345 ms were still being made and the queue behind them was empty.
+    // So it gives way at DEMOTE_SLACK = 3 periods (125 ms of a 24 pictures a second film's half second), at the first
+    // pair that starts short, and is only taken with more room than that. A model of the queue, fitted to that run
+    // (60 s films, 400 of each): missed pictures a minute 6.8 -> 0.5 where everything is on, 2.2 -> 0.05 with
+    // restoration, 4.8 -> 0.3 for action at 30, 0.5 -> 0 for a plain film, whose pairs Selection still makes to 79 %
+    // (87 %). The console has to confirm it.
     class SelectGate {
     public:
         enum class State { Waiting, Grace, Selection, Held, Native4 };
-        enum class Why { None, Admitted, PixelRate, Restoration, Large, Queue, Slack, Lead, Promoted, Video };
+        enum class Why { None, Admitted, PixelRate, Restoration, Large, Queue, Slack, Lead, Promoted, Missed, Busy };
 
         static constexpr double GRACE = 3;                     // s after the first picture of a start or a seek
         static constexpr int GRACE_PAIRS = 8;                  // pairs in a row with room, at the end of the grace
         static constexpr double QUEUE_WAIT = 9;                // s more to find them (a start that fills slowly)
-        static constexpr double MAX_PIXEL_RATE = 1920.0 * 800 * 25;   // 800p25: the console's runs kept up to 800p24
-        static constexpr double ADMIT_SLACK = 1.0;             // pair periods
-        static constexpr double DEMOTE_SLACK = 0.25, DEMOTE_MARGIN = 0.5;
-        static constexpr double HOLD = 30, PROMOTE_WINDOW = 2;
+        static constexpr double MAX_PIXEL_RATE = 1920.0 * 1088 * 30.5;        // 1080p30
+        static constexpr double MAX_RESTORING_RATE = 1920.0 * 1088 * 25.5;    // 1080p25 with restoration
+        static constexpr double ADMIT_SLACK = 3.5, ADMIT_RESTORING = 3.5;     // pair periods
+        static constexpr double DEMOTE_SLACK = 3, DEMOTE_MARGIN = 3;
+        static constexpr double HOLD_FIRST = 8, HOLD_MISSED = 30, HOLD_LONGEST = 120, PROMOTE_WINDOW = 2;
+        static constexpr double SETTLED = 60;                  // s with Selection: the next hold is the first again
         static constexpr double WEIGHT = 1.0 / 8, SPREAD = 2;
+        // UI6: NATIVE4's whole pairs (search, drawing, waits for the graphics processor) in pair periods, above which
+        // Selection is not tried: the UI5A console run had film 1.6 and action 1.8 (Selection fits), ng17-neon 2.9 and
+        // play-restore-60 3.7 (it missed pictures at once)
+        static constexpr double BUSY_PERIODS = 2.4;
+        static constexpr double FIRST_NEEDS = 0.2;             // s: Selection's time before it made any (measured: 0.14-0.24)
 
         struct Prior {
             double pixelRate = 0;      // the source's pixels a second (on the screen's time)
@@ -171,10 +195,11 @@ namespace enhance {
             why = Why::None;
             prior = Prior();
             graceUntil = heldUntil = calmSince = 0;
-            gracePairs = leadShort = 0;
-            promoted = false;
-            mean = deviation = 0;
-            n = admitted = demoted = 0;
+            gracePairs = 0;
+            hold = HOLD_FIRST;
+            selectingSince = 0;
+            mean = deviation = whole = 0;
+            n = wholes = admitted = demoted = 0;
         }
 
         // what the source is now (it may be known only after its first pictures: its rate)
@@ -189,9 +214,8 @@ namespace enhance {
             prior = p;
             graceUntil = now + GRACE;
             gracePairs = 0;
-            leadShort = 0;
             if (state != State::Native4) {
-                state = State::Grace;   // a demotion for the video stays
+                state = State::Grace;   // "not for this source" stays
             }
         }
 
@@ -216,8 +240,7 @@ namespace enhance {
             advance(now);
             if (state == State::Selection && std::isfinite(lead) && period > 0 && n > 0) {
                 const double needed = mean + SPREAD * deviation + DEMOTE_MARGIN * period;
-                leadShort = lead < needed ? leadShort + 1 : 0;
-                if (leadShort >= 2) {
+                if (lead < needed) {
                     demote(now, Why::Lead);
                 }
             }
@@ -244,22 +267,32 @@ namespace enhance {
                 n++;
             }
             if (state == State::Grace && known) {
-                gracePairs = slack >= ADMIT_SLACK * period ? gracePairs + 1 : 0;   // in a row
+                gracePairs = slack >= room() * period ? gracePairs + 1 : 0;   // in a row
             } else if (state == State::Selection && selection && known && slack < DEMOTE_SLACK * period) {
                 demote(now, Why::Slack);
             } else if (state == State::Held && !selection && known) {
-                if (n == 0 || lead < mean + SPREAD * deviation + ADMIT_SLACK * period) {
+                // Selection's time so far; before it made any: NATIVE4's and a period more
+                const double needs = n > 0 ? mean + SPREAD * deviation : std::max(took + period, FIRST_NEEDS);
+                if (lead < needs + room() * period) {
                     calmSince = now;   // not enough room for Selection's time
                 }
             }
             advance(now);
         }
 
+        // UI6: a film pair made by NATIVE4's engine took `seconds` from its start to its last picture
+        void wholePair(double seconds, double period) {
+            std::lock_guard<std::mutex> l(mutex);
+            if (!(seconds > 0) || !(period > 0)) return;
+            const double x = seconds / period;
+            whole = wholes++ == 0 ? x : whole + (x - whole) * WEIGHT;
+        }
+
         // a miss or a step down of the engine (Control's rule): Selection gives way as for too little slack
         void missed(double now) {
             std::lock_guard<std::mutex> l(mutex);
             if (state == State::Selection) {
-                demote(now, Why::Slack);
+                demote(now, Why::Missed);
             } else if (state == State::Held) {
                 calmSince = now;
             }
@@ -301,61 +334,75 @@ namespace enhance {
                 // i18n-exempt-begin: log text
                 case Why::None: return "-";
                 case Why::Admitted: return "admitted: the source is one Selection keeps up with and the queue had room";
-                case Why::PixelRate: return "not admitted: more pixels a second than Selection keeps up with (above 800p25)";
-                case Why::Restoration: return "not admitted: restoration works on this source (Selection would slow it)";
+                case Why::PixelRate: return "not admitted: more pixels a second than Selection keeps up with (above 1080p30)";
+                case Why::Restoration: return "not admitted: restoration works on this source above 1080p25";
                 case Why::Large: return "not admitted: larger than 1080p (the processor decodes it)";
-                case Why::Queue: return "not admitted: the queue had too little room after the start";
+                case Why::Queue: return "not yet admitted: the queue had too little room after the start";
                 case Why::Slack: return "back to NATIVE4: a Selection pair finished too close to its time";
                 case Why::Lead: return "back to NATIVE4: the ready pairs ran too short for Selection's time";
                 case Why::Promoted: return "back to Selection: NATIVE4's pairs kept room for it";
-                case Why::Video: return "NATIVE4 for the rest of the video: Selection gave way twice";
+                case Why::Busy: return "NATIVE4: its pairs already take most of the time there is";
+                case Why::Missed: return "back to NATIVE4: a picture was missed while Selection ran";
                 // i18n-exempt-end
             }
             return "";
         }
 
     private:
+        double room() const { return prior.restoring ? ADMIT_RESTORING : ADMIT_SLACK; }   // pair periods
+
+        bool busy() const { return wholes > 0 && whole > BUSY_PERIODS; }
+
         void demote(double now, Why w) {
             demoted++;
-            if (promoted) {
-                state = State::Native4;
-                why = Why::Video;
-            } else {
-                state = State::Held;
-                why = w;
-                heldUntil = now + HOLD;
-                calmSince = now;
+            if (now - selectingSince >= SETTLED) {
+                hold = HOLD_FIRST;   // it ran well: a moment's load, not a source it cannot keep up with
             }
-            leadShort = 0;
+            if (w == Why::Missed) {
+                hold = std::max(hold, HOLD_MISSED);
+            }
+            state = State::Held;
+            why = w;
+            heldUntil = now + hold;
+            hold = std::min(2 * hold, HOLD_LONGEST);
+            calmSince = now;
+        }
+
+        void select(double now, Why w) {
+            why = w;
+            state = State::Selection;
+            admitted++;
+            selectingSince = now;
         }
 
         void advance(double now) {
             if (state == State::Grace && now >= graceUntil) {
                 if (prior.large) {
                     why = Why::Large;
-                } else if (prior.restoring) {
+                } else if (prior.restoring && prior.pixelRate > MAX_RESTORING_RATE) {
                     why = Why::Restoration;
                 } else if (!(prior.pixelRate > 0) || prior.pixelRate > MAX_PIXEL_RATE) {
                     why = Why::PixelRate;
-                } else if (gracePairs < GRACE_PAIRS) {
-                    if (now < graceUntil + QUEUE_WAIT) {
-                        return;   // still measuring (a start that fills slowly): NATIVE4's engine meanwhile
-                    }
-                    why = Why::Queue;
+                } else if (busy()) {
+                    if (now < graceUntil + QUEUE_WAIT) return;
+                    why = Why::Busy;
+                    state = State::Held;
+                    heldUntil = calmSince = now;
+                    return;
+                } else if (gracePairs >= GRACE_PAIRS) {
+                    select(now, Why::Admitted);
+                    return;
+                } else if (now < graceUntil + QUEUE_WAIT) {
+                    return;   // still measuring (a start that fills slowly): NATIVE4's engine meanwhile
                 } else {
-                    why = Why::Admitted;
-                    state = State::Selection;
-                    admitted++;
-                    leadShort = 0;
+                    why = Why::Queue;
+                    state = State::Held;   // until the queue has room
+                    heldUntil = calmSince = now;
                     return;
                 }
                 state = State::Native4;   // not for this source: NATIVE4's engine for the rest of the video
-            } else if (state == State::Held && now >= heldUntil && now - calmSince >= PROMOTE_WINDOW && n > 0) {
-                state = State::Selection;
-                why = Why::Promoted;
-                promoted = true;
-                admitted++;
-                leadShort = 0;
+            } else if (state == State::Held && now >= heldUntil && now - calmSince >= PROMOTE_WINDOW && !busy()) {
+                select(now, Why::Promoted);
             }
         }
 
@@ -364,10 +411,10 @@ namespace enhance {
         Why why = Why::None;
         Prior prior;
         double graceUntil = 0, heldUntil = 0, calmSince = 0;
-        int gracePairs = 0, leadShort = 0;
-        bool promoted = false;
-        double mean = 0, deviation = 0;
-        unsigned long long n = 0, admitted = 0, demoted = 0;
+        int gracePairs = 0;
+        double hold = HOLD_FIRST, selectingSince = 0;
+        double mean = 0, deviation = 0, whole = 0;   // whole: NATIVE4's pairs, in periods
+        unsigned long long n = 0, wholes = 0, admitted = 0, demoted = 0;
     };
 }
 

@@ -69,6 +69,31 @@ namespace autonext {
         return {current};
     }
 
+    bool upright(int width, int height) { return width > 0 && height * 10 >= width * 12; }
+
+    std::vector<std::string> cardPictures(const screens::VodItem &next, const iptv::SeriesInfo *info,
+                                          const std::string &seriesArt) {
+        std::vector<std::string> out;
+        auto add = [&out](const std::string &url) {
+            if (!url.empty() && std::find(out.begin(), out.end(), url) == out.end()) {
+                out.push_back(url);
+            }
+        };
+        if (info != nullptr) {
+            for (const iptv::Season &s: info->seasons) {
+                for (const iptv::Episode &e: s.episodes) {
+                    if (e.id == next.id) {
+                        add(e.image);
+                    }
+                }
+            }
+            add(info->series.backdrop);
+        }
+        add(seriesArt);
+        add(next.image);
+        return out;
+    }
+
     int nextIndex(const std::vector<screens::VodItem> &queue, int index, const iptv::SeriesInfo *info, bool offline) {
         if (index < 0 || index >= (int) queue.size()) {
             return -1;

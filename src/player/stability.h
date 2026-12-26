@@ -34,6 +34,9 @@ namespace stability {
     // presets)
     Options mpvOptions(StabilityPreset preset);
 
+    // UI8A: its network-timeout as a number (s)
+    double networkTimeout(StabilityPreset preset);
+
     // The same for movies and episodes, with the demuxer memory divided for them. mpv keeps two budgets: read-ahead
     // (demuxer-max-bytes) and what already played (demuxer-max-back-bytes, 50 MiB by default). At 20 Mbit/s the live
     // presets' read-ahead holds about 27 s (Balanced) and at a 40 Mbit/s Blu-ray peak 13 s, so films take 32 MiB of

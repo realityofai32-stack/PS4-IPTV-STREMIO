@@ -62,6 +62,10 @@ namespace enhance {
     // the mode byte of a drawn 8x8 block
     constexpr uint8_t MODE_BOTH = 0, MODE_FROM = 1, MODE_TO = 2, MODE_SIDES = 3, MODE_HOLD = 4;
 
+    // UI5: changes with every change of the pictures an engine makes: the Validation's film tables (bench/film_table.h)
+    // name the one they were worked out with
+    constexpr char ENGINE_REVISION[] = "ui5-3";   // i18n-exempt: a file's contents
+
     class Selection {
     public:
         static constexpr int BANDS = 8;   // fixed: the result must not depend on the threads
@@ -150,6 +154,9 @@ namespace enhance {
         mutable std::vector<Vector> drawn;
 
         void build16(const Vector *v16, int cols, int rows, std::vector<V> &f) const;
+        // UI5: a block that found a far away look-alike in a place that hardly moves goes back to the movement around it
+        void calm(const Padded &a, const Padded &b, const Vector *v16, int cols, int rows, std::vector<V> &f,
+                  const SplitWork &split) const;
         void field(const Padded &a, const Padded &b, std::vector<V> &f, const SplitWork &split);
         void dealias(std::vector<V> &f, const std::vector<V> &g, const Padded &a, const Padded &b,
                      const SplitWork &split) const;
@@ -165,6 +172,8 @@ namespace enhance {
         static int reachOf(const std::vector<V> &f);
         void costs(int p256, int r0, int r1);
         void sweeps(const SplitWork &split, int count);
+        void mend(int p256, const SplitWork &split);   // UI5
+
         void trusting(int p256, const SplitWork &split);
 
         struct Around {   // the neighbours of a block and their weights

@@ -59,7 +59,10 @@
 #include "../player/buffer_policy.h"
 #include "../player/bench/media_preflight.h"
 #include "../player/bench/subtitle_text_check.h"
+#include "../player/bench/film_table.h"
 #include "../player/enhance/capture.h"
+#include "../player/enhance/pair_trace.h"
+#include "../player/enhance/selection.h"
 #include "../player/enhance/motion.h"
 #include "../player/enhance/presets.h"
 #include "../player/enhance/session.h"
@@ -183,7 +186,22 @@ namespace {
         // NATIVE6: a 1080p film right after the 4K film played as it is: its processing (and the graphics processor's
         // drawing, when the step uses it) must begin again
         bool afterLarge = false;
+        // UI5: a reel of real film scenes with its table (bench/film_table.h): what a viewer saw, scene by scene
+        bool reel = false;
+        // UI7: a film in a faster stream (enhance/repeats.h): judged at the film's own rate, and on its having been found
+        bool filmInside = false;
     };
+
+    Play filmInside(Play p) {
+        p.filmInside = true;
+        return p;
+    }
+
+    // UI5: a film reel (tests/v7-film)
+    Play reel(Play p) {
+        p.reel = true;
+        return p;
+    }
 
     // NG19: what a step must see besides pictures in time
     enum Expect : unsigned {
@@ -337,6 +355,14 @@ namespace {
         return p;
     }
 
+    // UI9: ... that goes to `at` first: with every made picture waited for the step falls behind real time, and 32 s into
+    // the file mpv had begun to leave the pictures out (UI8A's console run: capture-motion-sprint got none)
+    Play from(double at, Play p) {
+        p.seekAt = 0.5;
+        p.seekTo = at;
+        return p;
+    }
+
     // NG20-FIX1: a colour capture step: `pairs` pictures from media time `from`, each only described and converted
     Play colourCaptured(Play p, double from, int pairs, int width, int height) {
         p = captured(p, from, pairs, width, height);
@@ -483,6 +509,20 @@ namespace {
                 {"system"},
                 // the first video processing since V7 started (CE-34878-0 of NG4 and NG5 came at this point)
                 {"play-start-screen", nullptr, 0, {m::FILM, Picture::Original, Fps60}},
+                // UI5: real film scenes, judged on what a viewer sees: pictures in time and visible faults against the real
+                // pictures (Play::reel). As a film, as action, with restoration; then with NATIVE4's engine alone (what
+                // UI4A showed of every 1080p film: historical)
+                {"film-24", nullptr, 0, reel({m::REEL_FILM, Picture::Original, Fps60, 55})},
+                {"film-action", nullptr, 0, reel({m::REEL_ACTION, Picture::Original, Fps60, 38})},
+                {"film-24-restore", nullptr, 0, reel({m::REEL_FILM, Picture::Always, Fps60, 55})},
+                {"film-24-50", nullptr, 0, reel({m::REEL_FILM, Picture::Original, Fps50, 55})},
+                {"film-in-25", nullptr, 0, filmInside({m::FILM_IN_25, Picture::Original, Fps60, 32})},
+                {"film-in-50", nullptr, 0, filmInside({m::FILM_IN_50, Picture::Original, Fps60, 32})},
+                {"film-in-30", nullptr, 0, filmInside({m::FILM_IN_30, Picture::Original, Fps60, 32})},
+                {"film-24-before", nullptr, 0, native4Only(reel({m::REEL_FILM, Picture::Original, Fps60, 55}))},
+                {"film-action-before", nullptr, 0, native4Only(reel({m::REEL_ACTION, Picture::Original, Fps60, 38}))},
+                {"capture-film-24", nullptr, 0, captured({m::REEL_FILM, Picture::Original, Fps60, 16}, 10.5, 14, 1920, 1080)},
+                {"capture-film-action", nullptr, 0, captured({m::REEL_ACTION, Picture::Original, Fps60, 16}, 10.5, 14, 1920, 1080)},
                 // NG15: what a viewer sees most: films (24 and 23.976 -> the screen) and TV (25 live, 29.97 -> 60 FPS)
                 {"play-23976-screen", nullptr, 0, {m::FILM_23976, Picture::Original, Fps60, 27}},
                 {"play-gpu-screen", nullptr, 0, {m::FILM, Picture::Original, Fps60, FILM_SECONDS}},
@@ -750,7 +790,7 @@ namespace {
                 {"play-motion-real-all", nullptr, 0, {m::MOTION_REAL, Picture::Always, Fps60, 50}},
                 {"capture-motion-drive", nullptr, 0, captured({m::MOTION_REAL, Picture::Original, Fps60, 8}, 2.0, 12, 1920, 1080)},
                 {"capture-motion-cuts", nullptr, 0, captured({m::MOTION_REAL, Picture::Original, Fps60, 17}, 13.4, 14, 1920, 1080)},
-                {"capture-motion-sprint", nullptr, 0, captured({m::MOTION_REAL, Picture::Original, Fps60, 36}, 32.5, 12, 1920, 1080)},
+                {"capture-motion-sprint", nullptr, 0, from(27, captured({m::MOTION_REAL, Picture::Original, Fps60, 14}, 32.5, 12, 1920, 1080))},
                 // NATIVE5-FIX3: real footage as a web 4K film (3840x1600 HEVC Main 10, Dolby Digital Plus 5.1): played as
                 // it is, and with 60 FPS (smoothing gives way when even NATIVE4's engine misses: judged failed, as
                 // every step whose smoothing was not kept)
@@ -859,7 +899,7 @@ namespace {
     // their steps are in no other scope and the other scopes' steps in none of theirs)
     // NEXT1-FIX1: Retest (d-pad right; it replaces the 4K scope there, which it contains) and AudioRetest (d-pad right in
     // the Smart Audio menu): the steps the owner's NEXT1 console session failed, with what they depend on
-    enum class Mode { Quick, Full, Endurance, Historical, FourK, AudioQuick, AudioFull, AudioEndurance, Retest, AudioRetest };
+    enum class Mode { Film, Quick, Full, Endurance, Historical, FourK, AudioQuick, AudioFull, AudioEndurance, Retest, AudioRetest };
 
     bool audioMode(Mode m) {
         return m == Mode::AudioQuick || m == Mode::AudioFull || m == Mode::AudioEndurance || m == Mode::AudioRetest;
@@ -867,6 +907,24 @@ namespace {
 
     // NG17-FIX3: how a run of the screen begins (always inside the journal's session)
     enum class Start { New, Resume, Retry };
+
+    // UI5: what the owner sees, first: about 12 minutes. Real film scenes in every way they are watched, each judged on
+    // the pictures in time and on what they look like (Play::reel), NATIVE4's engine beside them for comparison, then one
+    // step of everything that breaks playback when it breaks: decoder, live TV, subtitles, sound, colour, 4K, restoration
+    const std::vector<std::string> &filmSteps() {
+        // i18n-exempt-begin: diagnostic stage IDs
+        static const std::vector<std::string> film = {
+                "system", "gpu-auto-check", "film-24", "film-action", "film-24-restore", "film-24-50", "film-in-25", "film-in-50", "film-24-before",
+                "film-action-before", "capture-film-24", "capture-film-action", "ng17-neon", "play-gpu-live",
+                "play-restore-60", "play-hls-fmp4", "play-sub-pgs", "play-sub-sami", "play-1080i",
+                "audio-eac3-dialogue", "play-colour-hdr10", "play-4k-2160p24"
+#if V7_NATIVE
+                , "play-motion-real-800p"
+#endif
+        };
+        // i18n-exempt-end
+        return film;
+    }
 
     // the steps of a mode, in the table's order (one journal for all: a step done in one mode is done in all)
     std::vector<std::string> stepsOf(Mode mode) {
@@ -973,7 +1031,8 @@ namespace {
         }
         for (const Step &s: steps()) {
             bool in;
-            if (mode == Mode::Quick) in = std::find(quick.begin(), quick.end(), s.id) != quick.end() && !historical(s.play);
+            if (mode == Mode::Film) in = std::find(filmSteps().begin(), filmSteps().end(), s.id) != filmSteps().end();
+            else if (mode == Mode::Quick) in = std::find(quick.begin(), quick.end(), s.id) != quick.end() && !historical(s.play);
             else if (mode == Mode::FourK) in = std::find(fourK.begin(), fourK.end(), s.id) != fourK.end();
             else if (mode == Mode::Retest) in = std::find(retest.begin(), retest.end(), s.id) != retest.end();
             else if (mode == Mode::Historical) in = historical(s.play)
@@ -1022,6 +1081,7 @@ namespace {
         auto starts = [&id](const char *p) { return id.compare(0, strlen(p), p) == 0; };
         if (endurance(id)) return "endurance";
         if (starts("capture-")) return "capture";
+        if (starts("film-")) return "motion-quality";   // UI5
         // the GPU's pictures and vectors are compared with the processor's
         if (id == "gpu-draw" || id == "gpu-motion" || id == "motion-quality" || id == "ref60-quality"
             || id == "ng17-quality" || id == "gpu-auto-check") return "motion-quality";   // NATIVE6: the automatic check
@@ -1049,6 +1109,8 @@ namespace {
         auto starts = [&id](const char *p) { return id.compare(0, strlen(p), p) == 0; };
         if (starts("capture-")) return "nothing (frames for a look on the PC)";
         if (id == "system") return "function";
+        if (starts("film-")) return "what a viewer sees: pictures in time, and visible faults of the made pictures against "
+                                    "the real ones (the reel's table, by the engine that drew each pair)";   // UI5
         if (id == "motion-quality" || id == "ref60-quality" || id == "ng17-quality")
             return "picture: pixels against real in-between pictures, and the PC's hash";
         if (id == "gpu-restore")   // NG18
@@ -1064,6 +1126,8 @@ namespace {
             return "function and performance: subtitles drawn (picture layers, or text on screen), pictures in time";
         if (id == "play-1080i") return "function and performance: deinterlaced, pictures in time";
         if (const Step *s = stepNamed(id)) {   // NG26-FIX2
+            if (s->play.filmInside)
+                return "function and performance: the film found in a faster stream, its pictures made and in time";
             if (s->play.passThrough)
                 return "function and performance: nothing made for a source at or above the target, its own rate in time";
         }
@@ -1173,19 +1237,20 @@ namespace {
             coldLine = ui::label(this, "", theme::LABEL, theme::SAFE_X, TOP + (float) ROWS * ROW + 146);
             coldLine->setMaxWidth(theme::SCREEN_W - 2 * theme::SAFE_X);
             coldLine->setMaxLines(1);
-            idleHints = screens::hintBar(this, {{A::Confirm, tr("ctest.quick")}, {A::Options, tr("ctest.full")},
-                                                {A::NextEpisode, tr("ctest.endurance")},
-                                                {A::Download, tr("ctest.export")}, {A::TextDone, tr("ctest.export_logs")},
-                                                {A::TextShift, tr("ctest.usb_test")}, {A::Restart, tr("ctest.retry")},
-                                                {A::PreviousEpisode, tr("ctest.resume")},
-                                                {A::OpenDetails, tr("ctest.historical")}, {A::Guide, scopeText(Mode::Retest)},
-                                                {A::Back, tr("common.back")}});
-            runHints = screens::hintBar(this, {{A::Back, tr("ctest.stop")}});
+            idleHints = screens::hintBar(this, {{A::Confirm, tr("ctest.film")}, {A::Navigate, tr("ctest.quick_up")},
+                                                {A::Options, tr("ctest.full")},
+                                                {A::PreviousEpisode, tr("ctest.resume")}, {A::Restart, tr("ctest.retry")},
+                                                {A::Download, tr("ctest.export")}, {A::Back, tr("common.back")}});
+            moreHints = screens::hintBar(this, {{A::NextEpisode, tr("ctest.endurance")}, {A::Guide, scopeText(Mode::Retest)},
+                                                {A::OpenDetails, tr("ctest.historical")}, {A::TextShift, tr("ctest.usb_test")},
+                                                {A::TextDone, tr("ctest.export_logs")}}, false);
+            moreHints->setPosition(moreHints->getPosition().x, moreHints->getPosition().y - 44);
+            runHints = screens::hintBar(this, {{A::Back, tr("ctest.stop")}}, false);
 #if V7_SMART_AUDIO
             // D-pad left: the Smart Audio validation's own scopes (a second hint bar while its menu is open)
             audioHints = screens::hintBar(this, {{A::Confirm, tr("ctest.audio_quick")}, {A::Options, tr("ctest.audio_full")},
                                                 {A::NextEpisode, tr("ctest.audio_endurance")},
-                                                {A::Guide, tr("ctest.audio_retest")}, {A::Back, tr("common.back")}});
+                                                {A::Guide, tr("ctest.audio_retest")}, {A::Back, tr("common.back")}}, false);
             audioHints->setVisibility(Visibility::Hidden);
             audioEntry = ui::label(this, tr("ctest.audio_entry"), theme::LABEL, theme::SAFE_X, TOP - 40);
             audioEntry->setMaxWidth(theme::SCREEN_W - 2 * theme::SAFE_X);
@@ -1305,8 +1370,8 @@ namespace {
                 }
                 begin(Start::Resume);
             } else if (e.button == PadButton::Cross || e.button == PadButton::Options || e.button == PadButton::R1
-                       || e.button == PadButton::R3 || e.button == PadButton::Right) {
-                Mode wanted = e.button == PadButton::Cross ? Mode::Quick : e.button == PadButton::Options
+                       || e.button == PadButton::R3 || e.button == PadButton::Right || e.button == PadButton::Up) {
+                Mode wanted = e.button == PadButton::Cross ? Mode::Film : e.button == PadButton::Up ? Mode::Quick : e.button == PadButton::Options
                               ? Mode::Full : e.button == PadButton::R1 ? Mode::Endurance
                               : e.button == PadButton::Right ? Mode::Retest : Mode::Historical;
 #if V7_SMART_AUDIO
@@ -1396,7 +1461,8 @@ namespace {
         // 100, all rows full, and once more one pixel smaller; NG20-FIX1: 26 for 103, the text one pixel smaller;
         // NG20-FIX2: 104, all rows full)
         // NG26-FIX2: 137 steps: 28 rows in the same height (five columns still); the 4K candidate: 146, a sixth column
-        static constexpr size_t ROWS = 28;
+        static constexpr size_t ROWS = 28, ROWS_LARGE = 14;
+        size_t laidOut = 0;
         // NG21: 113 steps: a fifth column (the rows and the text as NG20-FIX2's)
         static float column() {
             const size_t columns = std::max<size_t>(4, (steps().size() + ROWS - 1) / ROWS);
@@ -1409,11 +1475,11 @@ namespace {
         consoletest::Journal journal;
         std::vector<ui::Label *> rows;
         ui::Label *status = nullptr, *caption = nullptr;
-        ui::HintBar *idleHints = nullptr, *runHints = nullptr;
+        ui::HintBar *idleHints = nullptr, *moreHints = nullptr, *runHints = nullptr;
         VideoTexture *video = nullptr;
         std::string media;
         bench::media::Preflight mediaStatus;
-        Mode mode = Mode::Full;
+        Mode mode = Mode::Film;
         double enduranceMemory = -1;   // MB of direct memory free while the first endurance step played
         // NG17-FIX3: the export that runs (on a worker) and the newest one that ended
         std::shared_ptr<report::ExportState> exporting;
@@ -1430,7 +1496,7 @@ namespace {
         bool haveTest = false;
         std::string exportedSession;   // the session the running export belongs to
         bool confirmNew = false;       // a new session waits for its second press
-        Mode pendingMode = Mode::Quick;
+        Mode pendingMode = Mode::Film;
         ui::Label *sessionLine = nullptr, *verdictLine = nullptr, *coldLine = nullptr;
 #if V7_SMART_AUDIO
         // the Smart Audio validation: its menu, its media, the step that runs and its driver
@@ -1443,6 +1509,8 @@ namespace {
         double audioShown = 0;
 #endif
         bool running = false, stopping = false, changed = false;
+        bench::film::Table reelTable;   // UI5: the running reel step's
+        std::string reelProblem;
         bool timingOut = false;
         double workerDeadline = 0;
         bool hardwareRequested = false;
@@ -1587,13 +1655,34 @@ namespace {
                 return out;
             }
 #endif
-            std::vector<std::string> out;
-            for (const Step &s: steps()) out.emplace_back(s.id);
+            // UI5: only the steps of the chosen scope: 185 names side by side could not be read from a couch
+            std::vector<std::string> out = stepsOf(mode);
+            const std::vector<std::string> old = historicalOf(mode);
+            for (const std::string &id: old) {
+                if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+            }
             return out;
+        }
+
+        // the rows in as few columns as the scope's steps need, as large as they then can be
+        void layRows(size_t count) {
+            if (count == laidOut) {
+                return;
+            }
+            laidOut = count;
+            const size_t columns = count <= 2 * ROWS_LARGE ? 2 : (count + ROWS - 1) / ROWS;
+            const size_t down = columns == 2 && count <= 2 * ROWS_LARGE ? ROWS_LARGE : ROWS;
+            const float w = (theme::SCREEN_W - 2 * theme::SAFE_X) / (float) columns, h = ROWS * ROW / (float) down;
+            for (size_t i = 0; i < rows.size(); i++) {
+                rows[i]->setCharSize(down == ROWS_LARGE ? theme::LABEL : ROW_TEXT);
+                rows[i]->setMaxWidth(w - 24);
+                rows[i]->setPosition(theme::SAFE_X + (float) (i / down) * w, TOP + (float) (i % down) * h);
+            }
         }
 
         void refresh() {
             const std::vector<std::string> shown = rowIds();
+            layRows(shown.size());
             for (size_t i = 0; i < rows.size(); i++) {
                 if (i >= shown.size()) {
                     rows[i]->setText("");
@@ -1610,8 +1699,10 @@ namespace {
                 rows[i]->setText(std::string(s == State::Passed ? "\xE2\x9C\x93 " : s == State::Waiting ? (old ? "\xE2\x97\x8B " : "\xE2\x80\xA2 ")
                                              : s == State::Unsupported ? "\xE2\x80\x93 "
                                              : s == State::Running ? "\xE2\x96\xB6 " : old ? "\xE2\x97\x8B " : "! ")
-                                 + (old ? tr("ctest.historical_row", {name}) : name) + ":  " + tr(("ctest.state."
-                                 + std::string(consoletest::stateName(s))).c_str())
+                                 // UI5: the result before the name, where a long name cannot push it off the row;
+                                 // a step still to come needs none
+                                 + (s == State::Waiting ? "" : tr(("ctest.state." + std::string(consoletest::stateName(s))).c_str())
+                                    + "  \xC2\xB7  ") + (old ? tr("ctest.historical_row", {name}) : name)
                                  + (detail.empty() ? "" : "  \xC2\xB7  " + detail));
                 // i18n-exempt-end
                 rows[i]->setColor(s == State::Passed ? theme::textPrimary() : !old && (s == State::Failed || s == State::Crashed
@@ -1621,11 +1712,13 @@ namespace {
             showTally();
 #if V7_SMART_AUDIO
             idleHints->setVisibility(running || audioMenu ? Visibility::Hidden : Visibility::Visible);
+            moreHints->setVisibility(idleHints->getVisibility());
             audioHints->setVisibility(!running && audioMenu ? Visibility::Visible : Visibility::Hidden);
             audioEntry->setText(audioMenu || audioMode(mode) ? tr("ctest.audio_title") : tr("ctest.audio_entry"));
             audioEntry->setVisibility(running && !audioMode(mode) ? Visibility::Hidden : Visibility::Visible);
 #else
             idleHints->setVisibility(running ? Visibility::Hidden : Visibility::Visible);
+            moreHints->setVisibility(idleHints->getVisibility());
 #endif
             runHints->setVisibility(running && playing == nullptr ? Visibility::Visible : Visibility::Hidden);
             app.requestRedraw();
@@ -1649,7 +1742,9 @@ namespace {
                                  cur.steps, cur.of(State::Passed), cur.of(State::Failed), cur.of(State::Crashed),
                                  cur.of(State::Skipped), cur.of(State::Waiting), old.steps));
             }
-            say(mode == Mode::Quick ? "Scope: Quick" : mode == Mode::Full ? "Scope: Full (the current product, all but endurance)"
+            say(mode == Mode::Film ? "Scope: Film (real film scenes judged on what a viewer sees, and one step of each thing "
+                                     "playback rests on)"
+                : mode == Mode::Quick ? "Scope: Quick" : mode == Mode::Full ? "Scope: Full (the current product, all but endurance)"
                 : mode == Mode::Historical ? "Scope: Historical (older engines replayed on purpose, with the steps they "
                                              "are compared with; never part of the product's verdict)"
                 : mode == Mode::FourK ? "Scope: 4K (the 4K candidate's short test: decoder speed, 4K films with their "
@@ -2235,6 +2330,18 @@ namespace {
                                  s.play.captureWidth, s.play.captureHeight, s.play.captureFrom));
                 // i18n-exempt-end
             }
+            reelTable = bench::film::Table();
+            reelProblem.clear();
+            if (s.play.reel && s.play.captureFrames == 0) {   // UI5
+                std::string text;
+                const std::string name = path.substr(0, path.rfind('.')) + ".v7film";   // i18n-exempt: a file name
+                if (!fs::readFile(name, text, 4 * 1024 * 1024)) {
+                    reelProblem = "its table is missing";   // i18n-exempt: diagnostics
+                } else {
+                    bench::film::parse(text, enhance::ENGINE_REVISION, reelTable, reelProblem);
+                }
+            }
+            enhance::pairtrace::arm((size_t) (s.play.seconds + 10) * 60);
             screenKnownAtStart = enhance::Control::get().stats().screenHz > 0;
             app.setDiagnosticPlayback(true, (int) s.play.picture, (int) s.play.smooth, s.play.live, usesGpu(s.play),
                                     true, s.play.broadcast, s.play.captureFrames > 0 && !s.play.colourCapture);
@@ -2511,9 +2618,10 @@ namespace {
                                      gpu::drawFirst() ? "on" : "off"));
                 }
                 say(diag::format("  %s: NG17 %s rules: %llu pairs kept as one scene (the fine test saw a cut), %llu cuts, "   // i18n-exempt: log text
-                                 "%llu source pictures shown at cuts, %llu elsewhere", s.id, s.play.ng16Rules ? "off (NG16)" : "on",
+                                 "%llu source pictures shown at cuts, %llu where two pictures had too little in common, %llu elsewhere", s.id, s.play.ng16Rules ? "off (NG16)" : "on",
                                  (unsigned long long) e.keptScenes, (unsigned long long) e.cuts,
-                                 (unsigned long long) e.cutSubstitutes, (unsigned long long) (e.repeated - e.cutSubstitutes)));
+                                 (unsigned long long) e.cutSubstitutes, (unsigned long long) e.differentSubstitutes,
+                                 (unsigned long long) e.missed()));
                 say(diag::format("  %s ms: pair p50 %.1f p95 %.1f p99 %.1f, filters p50 %.1f p95 %.1f, mpv waited p95 %.1f "   // i18n-exempt: log text
                                  "worst %.1f", s.id, e.pair.percentile(0.5), e.pair.percentile(0.95),
                                  e.pair.percentile(0.99), e.filter.percentile(0.5), e.filter.percentile(0.95),
@@ -2712,6 +2820,9 @@ namespace {
             // NG19-FIX1: deinterlaced per field, every field is a picture of its own (50 a second for 1080i50 and 576i25):
             // the cadence is judged against that, the full motion of the broadcast, not the frame rate
             played.sourceFps = si.deinterlace == StreamInfo::DEINTERLACE_FIELDS && sourceFps > 0 ? 2 * sourceFps : sourceFps;
+            if (s.play.filmInside && e.filmFps > 0) {
+                played.sourceFps = e.filmFps;       // what there is to show: the stream's other pictures are repeated ones
+            }
             played.dropped = si.droppedFrames + si.decoderDrops;
             played.hardware = si.ps4HardwareDecoder();
             // NG19-FIX1: software is the expected decoder where the hardware one does not apply to the stream: another
@@ -2799,6 +2910,9 @@ namespace {
             played.lastOf3MarginP5 = e.lastOf3MarginMs.percentile(0.05);
             played.lastOf3MarginP50 = e.lastOf3MarginMs.percentile(0.5);
             played.missedLastOf3 = (unsigned long long) e.missedLastOf3;
+            played.pairP50 = e.pair.percentile(0.5);
+            played.pairP95 = e.pair.percentile(0.95);
+            played.aheadP50 = e.ahead.percentile(0.5);
             played.missedOther = (unsigned long long) e.missedOther;
             if (played.askedSmooth && e.input > 0) {
                 played.readyPairs = e.finished;
@@ -2831,7 +2945,8 @@ namespace {
             played.running = e.running;
             played.idle = e.idle == enhance::Idle::None ? std::string() : diag::format("idle reason %d", (int) e.idle);   // i18n-exempt: a file's contents
             played.created = (unsigned long long) e.generated;
-            played.missed = (unsigned long long) (e.repeated - e.cutSubstitutes);
+            played.missed = (unsigned long long) e.missed();
+            played.different = (unsigned long long) e.differentSubstitutes;
             played.cutRepeats = (unsigned long long) e.cutSubstitutes;
             played.stillPairs = (unsigned long long) e.stillPairs;
             bench::Outcome o = bench::judge(played);
@@ -2850,6 +2965,30 @@ namespace {
                 // i18n-exempt-end
             }
 #endif
+            const std::vector<enhance::pairtrace::Note> notes = enhance::pairtrace::take();
+            if (s.play.reel && s.play.captureFrames == 0) {
+                reelVerdict(s, o, notes);
+            }
+            // UI5: where in the video the missed pictures were (ng17-neon missed 3 on the UI4A console run, and nothing
+            // in its report said whether that was the start, one hard moment or here and there)
+            std::string missedAt;
+            int missedSaid = 0;
+            for (const enhance::pairtrace::Note &n: notes) {
+                if (n.shown == enhance::pairtrace::Shown::Repeated && missedSaid++ < 12) {
+                    missedAt += diag::format(" %.2f", n.pairTime);   // i18n-exempt: diagnostics
+                }
+            }
+            if (missedSaid > 0) {
+                o.text += "; missed at" + missedAt + (missedSaid > 12 ? " ... s of the video" : " s of the video");   // i18n-exempt: diagnostics
+            }
+            if (s.play.filmInside) {
+                // i18n-exempt-begin: diagnostics
+                const std::string film = diag::format("film of %.3f in a stream of %.2f, %llu repeated pictures left out; ", e.filmFps, sourceFps,
+                                                      (unsigned long long) e.leftOut);
+                const bool found = std::fabs(e.filmFps - 23.976) < 0.1 && e.leftOut > 0;
+                o = {!found && o.state != State::Failed ? State::Failed : o.state, (found ? "" : "the film was not found: ") + film + o.text};
+                // i18n-exempt-end
+            }
             if (s.play.passThrough && o.state == State::Passed) {
                 // i18n-exempt-begin: diagnostics
                 // NATIVE5-FIX4: the 4K default: the source plays Original, the decoder may skip (decoder+vo)
@@ -2951,11 +3090,50 @@ namespace {
             if (s.play.expect != 0) {
                 o = ng19Verdict(s, o, si, started);
             }
+            if (o.state == State::Failed && std::string(s.play.file) == bench::media::FILM_4K) {
+                // still a failure; the report says what is known of it (UI3A's software-4k step, the same file)
+                o.text += "; known: decoding this file alone, nothing shown, reached 19.2 of its 24 pictures/s on this "   // i18n-exempt: diagnostics
+                          "console (UI3A)";   // i18n-exempt: diagnostics
+            }
             if (s.play.captureFrames > 0) {
                 o = s.play.colourCapture ? saveColourCapture(s, o) : saveCapture(s);
             }
             const bool timedOut = !ended && firstFrame < 0;
             end(s, stopping ? State::Interrupted : timedOut ? State::TimedOut : o.state, o.text);
+        }
+
+        // UI5: what a viewer saw of the reel, scene by scene. A step whose pictures came in time but looked worse than V7's
+        // better engine makes them (FAULTS_MORE points of the pictures, over all) is a warning, with the scenes' numbers.
+        // The faults that engine leaves too are reported, never judged: no build could pass them.
+        void reelVerdict(const Step &s, bench::Outcome &o, const std::vector<enhance::pairtrace::Note> &notes) {
+            // i18n-exempt-begin: diagnostics
+            constexpr double FAULTS_MORE = 1.0;
+            if (!reelProblem.empty()) {
+                o.text += "; what the pictures look like is not known: " + reelProblem;
+                if (o.state == State::Passed) o.state = State::Warning;
+                return;
+            }
+            const bench::film::Result r = bench::film::judge(reelTable, notes);
+            if (r.all.pictures == 0) {
+                o.text += "; no made picture belongs to the reel's table";
+                if (o.state == State::Passed) o.state = State::Failed;
+                return;
+            }
+            for (size_t i = 0; i < r.scenes.size(); i++) {
+                if (r.scenes[i].pictures > 0) {
+                    say("  " + std::string(s.id) + " scene " + bench::film::line(reelTable.scenes[i].name, r.scenes[i]));
+                }
+            }
+            o.text += "; FILM " + bench::film::line("all scenes", r.all);
+            if (s.play.picture != enhance::Picture::Original) {
+                o.text += " (the table's pictures are without restoration)";
+            }
+            if (o.state == State::Passed && !historical(s.play)
+                && r.all.percent(r.all.faults) > r.all.percent(r.all.bestFaults) + FAULTS_MORE) {
+                o.state = State::Warning;
+                o.text += "; the pictures came in time but looked worse than V7's better engine makes them";
+            }
+            // i18n-exempt-end
         }
 
         // NG19: the step's subtitle file, loaded as the player loads one next to a video (checked, converted to UTF-8
@@ -3219,6 +3397,14 @@ namespace {
             if (verdict.state == State::Failed) {
                 return {State::Failed, verdict.text + "; " + text};
             }
+#if V7_NATIVE
+            if (frames.empty()) {
+                // V7's compositor converts the colours while it draws: there is no converted picture in memory to save.
+                // Neither a pass nor a fault of the colours, which the play-colour steps judge
+                return {State::Unsupported, "no picture to save on this path (V7's compositor converts the colours while "
+                                            "drawing); " + verdict.text};
+            }
+#endif
             return {saved && complete ? State::Passed : State::Warning, text + "; " + verdict.text};
             // i18n-exempt-end
         }
@@ -3244,6 +3430,7 @@ namespace {
                 playing = nullptr;
             }
             enhance::capture::disarm();
+            enhance::pairtrace::take();   // UI5: disarms
             enhance::Control::get().holdSelection(false);   // NATIVE5-FIX1
             enhance::Control::get().setOfflineQuality(false);   // NATIVE5-FIX2
             colourbridge::takeCapture();   // NG20-FIX1: disarms
@@ -3302,7 +3489,7 @@ namespace {
 
         static Mode modeOf(const std::string &scope) {
             // i18n-exempt-begin: ids
-            return scope == "full" ? Mode::Full : scope == "endurance" ? Mode::Endurance
+            return scope == "film" ? Mode::Film : scope == "full" ? Mode::Full : scope == "endurance" ? Mode::Endurance
                    : scope == "historical" ? Mode::Historical : scope == "4k" ? Mode::FourK
                    : scope == "audio-quick" ? Mode::AudioQuick : scope == "audio-full" ? Mode::AudioFull
                    : scope == "audio-endurance" ? Mode::AudioEndurance : scope == "retest" ? Mode::Retest
@@ -3312,7 +3499,7 @@ namespace {
 
         static const char *scopeId(Mode m) {
             // i18n-exempt-begin: ids
-            return m == Mode::Full ? "full" : m == Mode::Endurance ? "endurance" : m == Mode::Historical ? "historical"
+            return m == Mode::Film ? "film" : m == Mode::Full ? "full" : m == Mode::Endurance ? "endurance" : m == Mode::Historical ? "historical"
                    : m == Mode::FourK ? "4k" : m == Mode::AudioQuick ? "audio-quick" : m == Mode::AudioFull ? "audio-full"
                    : m == Mode::AudioEndurance ? "audio-endurance" : m == Mode::Retest ? "retest"
                    : m == Mode::AudioRetest ? "audio-retest" : "quick";
@@ -3320,7 +3507,7 @@ namespace {
         }
 
         static std::string scopeText(Mode m) {
-            return tr(m == Mode::Full ? "ctest.full" : m == Mode::Endurance ? "ctest.endurance"
+            return tr(m == Mode::Film ? "ctest.film" : m == Mode::Full ? "ctest.full" : m == Mode::Endurance ? "ctest.endurance"
                       : m == Mode::Historical ? "ctest.historical" : m == Mode::FourK ? "ctest.fourk"
                       : m == Mode::AudioQuick ? "ctest.audio_quick" : m == Mode::AudioFull ? "ctest.audio_full"
                       : m == Mode::AudioEndurance ? "ctest.audio_endurance" : m == Mode::Retest ? RETEST_NAME

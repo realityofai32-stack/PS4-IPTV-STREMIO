@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "screen.h"
+#include "steady.h"
 
 #include <algorithm>
 #include <atomic>
@@ -336,12 +337,14 @@ namespace native::screen {
             int slot = 0, buffer = 0;
             uint64_t video = 0;          // the picture it reads (0: none)
             double until = 0;
+            double period = 0;           // s between two refreshes, as measured (0: not yet)
             std::function<void(double)> shown;
             bool skip = false;           // NATIVE5 catch-up: made, never handed to the screen (catchUp)
             // the presenter's answer
             bool ok = false;
             double gpuMs = 0, waitedMs = 0, shownAt = 0;
             uint64_t missed = 0;
+            bool steadied = false;
             std::string error;
         };
 
@@ -395,6 +398,7 @@ namespace native::screen {
             int errorsLogged = 0;
             int roomRun = 0;             // NATIVE5: passes in a row that waited for room
             double lastCatchUp = -1;
+            SteadyRhythm steady;         // the presenter's
         } s;
 
         constexpr size_t PRIMITIVE_BYTES = 8 * MIB, BIN_BYTES = 4 * MIB;
@@ -455,6 +459,12 @@ namespace native::screen {
             VblankStatus v;
             uint64_t dueBlank = 0;
             bool due = false;
+            if (j.video != 0 && !j.skip) {   // UI10: close to a refresh, its predecessors' rhythm decides (steady.h)
+                const double since = s.output.vblank(v) == 0 ? VideoOut::sinceBlank(v) : -1;
+                const uint64_t before = s.steady.count();
+                j.until = s.steady.adjust(j.until, since >= 0 && since < 0.1 ? system::seconds() - since : 0, v.count, j.period);
+                j.steadied = s.steady.count() != before;
+            }
             const auto look = [&] {   // the vertical blanks from when the picture should have been handed over
                 if (!due && system::seconds() >= j.until) {
                     due = s.output.vblank(v) == 0;
@@ -485,6 +495,13 @@ namespace native::screen {
             }
             j.ok = flip(j.buffer, j.error);
             j.shownAt = system::seconds();
+            if (j.video != 0) {
+                if (j.ok && s.output.vblank(v) == 0) {
+                    s.steady.shown(v.count);
+                } else {
+                    s.steady.reset();
+                }
+            }
         }
 
         void finish(Job &&j) {
@@ -563,6 +580,7 @@ namespace native::screen {
                     s.stats.gpuWorstMs = std::max(s.stats.gpuWorstMs, j.gpuMs);
                 }
                 s.stats.missed += j.missed;
+                s.stats.steadied += j.steadied;
                 if (!j.ok) {
                     problem(j.error);
                     s.lastValid = false;
@@ -1072,6 +1090,7 @@ namespace native::screen {
         job.number = s.sentJobs + 1;
         job.slot = (int) (job.number % SLOTS);
         job.until = asked.until;
+        job.period = s.rateHz > 0 ? 1 / s.rateHz : 0;
         job.shown = std::move(asked.shown);
         Slot &slot = s.slots[job.slot];
         bool layer = !scene.empty();
@@ -1178,12 +1197,13 @@ namespace native::screen {
         const ScreenStats &t = s.stats;
         const glshim::Stats &g = glshim::stats();
         return diag::format("%llu pictures shown, %llu repeated, %llu vertical blanks missed, %llu video pictures (%llu copied), "
-                            "%llu waits for room (%.0f ms), %llu left out to catch up, %.0f ms for planes and textures to be read, "
+                            "%llu waits for room (%.0f ms), %llu left out to catch up, %llu kept in rhythm, %.0f ms for planes and textures to be read, "
                             "graphics processor %.2f ms a picture (worst %.2f, %llu measured), sent to done %.2f ms (worst %.2f); "
                             "output %s, %llu switches, %llu refused; %zu textures %.1f MiB in %zu MiB; %llu failures",
                             (unsigned long long) t.presents, (unsigned long long) t.repeats, (unsigned long long) t.missed,
                             (unsigned long long) t.videoPictures, (unsigned long long) t.copied,
-                            (unsigned long long) t.roomWaits, t.roomWaitMs, (unsigned long long) t.caughtUp, t.settleMs,
+                            (unsigned long long) t.roomWaits, t.roomWaitMs, (unsigned long long) t.caughtUp,
+                            (unsigned long long) t.steadied, t.settleMs,
                             t.gpuSamples ? t.gpuTotalMs / (double) t.gpuSamples : 0.0, t.gpuWorstMs, (unsigned long long) t.gpuSamples,
                             t.presents ? t.waitTotalMs / (double) t.presents : 0.0, t.waitWorstMs, t.hdr ? "HDR10" : "SDR",
                             (unsigned long long) t.hdrSwitches, (unsigned long long) t.hdrRefused, g.textures,

@@ -61,6 +61,7 @@
 #include <string>
 #include <vector>
 
+#include "../../platform/thread_tuning.h"
 #include "../enhance/motion.h"
 #include "../enhance/pipeline.h"
 #include "device.h"
@@ -114,7 +115,7 @@ namespace gpu {
         // NATIVE5-FIX1: the choice's programs (select.cl) one by one on the clock: their summed ms over selectTimed
         // pictures, and the drawing of the slice behind them (paintGpu)
         // NATIVE5-FIX2: planes (0 ms when both pictures' planes were kept), landing cells, then NATIVE5-FIX1's eight
-        static constexpr int SELECT_PROGRAMS = 10;
+        static constexpr int SELECT_PROGRAMS = 11;
         double selectProgramMs[SELECT_PROGRAMS] = {};
         uint64_t selectTimed = 0;
         enhance::Timings paintGpu;
@@ -372,7 +373,8 @@ namespace gpu {
 
         // NATIVE5-FIX1 select (the first slice of a picture with the choice, else nullptr): the choice's programs first
         bool sendSlice(int job, const enhance::PaintJob &p, const Layout &layout, int from, int to, uint8_t *out,
-                       int slice, const SelectUse *select, double &notice, uint64_t &ticks, std::string &error);
+                       int slice, const SelectUse *select, threads::Prompt &prompt, double &notice, uint64_t &ticks,
+                       std::string &error);
 
         void fail(PainterState state, const std::string &reason);   // without the mutex
 

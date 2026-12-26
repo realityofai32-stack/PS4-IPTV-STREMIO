@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "check.h"
+#include "../../src/ui/looks.h"
 #include "../../src/ui/palette.h"
 
 using namespace palette;
@@ -26,7 +27,6 @@ namespace {
     // every surface text is drawn on (translucent ones composited the way they appear)
     std::vector<Named> surfaces() {
         return {{"background", BACKGROUND},
-                {"backgroundSecondary", BACKGROUND_SECONDARY},
                 {"surface", SURFACE},
                 {"card", CARD},
                 {"surfaceElevated", SURFACE_ELEVATED},
@@ -35,7 +35,6 @@ namespace {
                 {"panel", over(PANEL, BACKGROUND)},
                 {"overlay over video", over(OVERLAY, VIDEO_BACKGROUND)},
                 {"overlay over a bright frame", over(OVERLAY, rgb(235, 235, 235))},
-                {"overlayPanel over a bright frame", over(OVERLAY_PANEL, rgb(235, 235, 235))},
                 {"scrim over a card", over(SCRIM, CARD)}};
     }
 
@@ -119,7 +118,7 @@ TEST(theme_focus_is_visible_and_surfaces_stay_dark) {
     CHECK(contrast(CARD_HOVER, CARD) >= 1.3);
     CHECK(contrast(SURFACE, BACKGROUND) >= 1.05);   // V7: quiet charcoal steps, the controls carry thin edges
     // near-black / charcoal: no large bright surfaces (the accent only fills small things)
-    for (const Rgba &s: {BACKGROUND, BACKGROUND_SECONDARY, SURFACE, CARD, SURFACE_ELEVATED, CARD_HOVER,
+    for (const Rgba &s: {BACKGROUND, SURFACE, CARD, SURFACE_ELEVATED, CARD_HOVER,
                          LOGO_TILE}) {
         CHECK(luminance(s) < 0.06);
     }
@@ -130,13 +129,9 @@ TEST(theme_focus_is_visible_and_surfaces_stay_dark) {
     CHECK(luminance(SURFACE_ELEVATED) < luminance(CARD_HOVER));
 }
 
-// v2 lists are separators on the background: the focused row is only its tinted surface and a 4 px accent edge
-// (no outline), so both must stand out from the page for every preset; dividers stay quiet; dimmed artwork
-// (the posters / cards that are not focused) stays clearly visible
-TEST(theme_v2_row_focus_dividers_and_artwork_dim) {
+// the focused surfaces and the accent beside them stand out from the page for every preset; dividers stay quiet
+TEST(theme_row_focus_and_dividers) {
     for (const Accent &a: ACCENTS) {
-        // V7: a focused row is its tinted surface, the accent edge and a 2 px accent ring (ui/focus_style.h): the
-        // ring carries the focus, the tint only has to read as a raised surface
         double surface = contrast(a.focus, BACKGROUND);
         if (surface < 1.2) {
             std::printf("  %s: focused row surface contrast %.2f < 1.20\n", a.key, surface);
@@ -145,11 +140,8 @@ TEST(theme_v2_row_focus_dividers_and_artwork_dim) {
         CHECK(contrast(a.accent, a.focus) >= 3.0);         // the edge reads on the focused surface
         CHECK(contrast(a.accent, BACKGROUND) >= 4.5);      // and next to unfocused rows
     }
-    double divider = contrast(DIVIDER_SOFT, BACKGROUND);
+    double divider = contrast(DIVIDER, BACKGROUND);
     CHECK(divider >= 1.1 && divider <= 1.7);
-    CHECK(ARTWORK_DIM.r >= 190 && ARTWORK_DIM.r <= 230);
-    CHECK(ARTWORK_DIM.g >= 190 && ARTWORK_DIM.g <= 230);
-    CHECK(ARTWORK_DIM.b >= 190 && ARTWORK_DIM.b <= 230);
 }
 
 // v3: the base reads as professional black + charcoal, never dark navy; the accent stays on small things. The
@@ -158,11 +150,11 @@ TEST(theme_v2_row_focus_dividers_and_artwork_dim) {
 TEST(theme_v3_neutral_black_base_and_restrained_accent) {
     auto chroma = [](Rgba c) { return std::max({c.r, c.g, c.b}) - std::min({c.r, c.g, c.b}); };
     auto coolCast = [](Rgba c) { return (int) c.b - (int) c.r; };
-    for (const Named &bg: {Named{"background", BACKGROUND}, Named{"backgroundSecondary", BACKGROUND_SECONDARY},
+    for (const Named &bg: {Named{"background", BACKGROUND},
                            Named{"surface", SURFACE}, Named{"card", CARD}, Named{"surfaceElevated", SURFACE_ELEVATED},
                            Named{"cardHover", CARD_HOVER}, Named{"logoTile", LOGO_TILE}, Named{"divider", DIVIDER},
-                           Named{"dividerSoft", DIVIDER_SOFT}, Named{"panel", PANEL}, Named{"focusNeutral", FOCUS_NEUTRAL},
-                           Named{"overlay", OVERLAY}, Named{"overlayPanel", OVERLAY_PANEL}}) {
+                           Named{"panel", PANEL}, Named{"focusNeutral", FOCUS_NEUTRAL},
+                           Named{"overlay", OVERLAY}}) {
         if (coolCast(bg.color) > 13 || chroma(bg.color) > 13) {
             std::printf("  %s (%d, %d, %d) has a blue cast\n", bg.name, bg.color.r, bg.color.g, bg.color.b);
         }
@@ -172,8 +164,6 @@ TEST(theme_v3_neutral_black_base_and_restrained_accent) {
     // the page itself is a near-black charcoal (design-references/: about rgb(14, 15, 18))
     CHECK(luminance(BACKGROUND) < 0.006);
     CHECK(BACKGROUND.r <= 18 && BACKGROUND.g <= 18 && BACKGROUND.b <= 20);
-    // texture modulation of backdrops is grey (dims the artwork without tinting it)
-    CHECK(chroma(BACKDROP_TINT) <= 4 && chroma(ARTWORK_DIM) <= 12);
     for (const Accent &a: ACCENTS) {
         // the focused / selected surfaces stay within a few levels of the neutral base, whatever the accent
         auto distance = [](Rgba x, Rgba y) {
@@ -190,6 +180,95 @@ TEST(theme_v3_neutral_black_base_and_restrained_accent) {
     }
 }
 
+// UI4: every theme (ui/looks.h): its text, its focus and its own accent on every one of its surfaces, and every accent
+// the viewer may choose instead
+TEST(theme_every_look_is_readable) {
+    CHECK(LOOK_COUNT == 10);
+    CHECK_EQ(DEFAULT_LOOK, 0);
+    CHECK_EQ(std::string(LOOKS[DEFAULT_LOOK].key), std::string("v7"));
+    // V7's own is the palette itself: nothing of it changed
+    const Look &v7 = LOOKS[DEFAULT_LOOK];
+    auto same = [](Rgba a, Rgba b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; };
+    CHECK(same(v7.background, BACKGROUND) && same(v7.surface, SURFACE) && same(v7.card, CARD) && same(v7.plate, PLATE));
+    CHECK(same(v7.surfaceElevated, SURFACE_ELEVATED) && same(v7.cardHover, CARD_HOVER) && same(v7.logoTile, LOGO_TILE));
+    CHECK(same(v7.panel, PANEL) && same(v7.overlay, OVERLAY) && same(v7.textStrong, TEXT_STRONG) && same(v7.textPrimary, TEXT_PRIMARY));
+    CHECK(same(v7.textSecondary, TEXT_SECONDARY) && same(v7.textMuted, TEXT_MUTED) && same(v7.textOnLight, TEXT_ON_LIGHT));
+    CHECK(same(v7.accent.accent, ACCENTS[DEFAULT_ACCENT].accent) && same(v7.accent.focus, ACCENTS[DEFAULT_ACCENT].focus));
+    CHECK_EQ(v7.corner, 4.0f);
+    for (int i = 0; i < LOOK_COUNT; i++) {
+        const Look &l = LOOKS[i];
+        CHECK_EQ(lookIndex(l.key), i);
+        const std::vector<Named> on = {{"background", l.background}, {"surface", l.surface}, {"card", l.card},
+                                       {"surfaceElevated", l.surfaceElevated}, {"cardHover", l.cardHover}, {"logoTile", l.logoTile},
+                                       {"panel", over(l.panel, l.background)}, {"overlay", over(l.overlay, VIDEO_BACKGROUND)},
+                                       {"overlay over a bright frame", over(l.overlay, rgb(235, 235, 235))},
+                                       {"focus", l.accent.focus}, {"muted", l.accent.muted}};
+        for (const Named &bg: on) {
+            const std::string where = std::string(l.key) + " " + bg.name;
+            const Named n{where.c_str(), bg.color};
+            expectContrast("textStrong", l.textStrong, n, 7.0);
+            expectContrast("textPrimary", l.textPrimary, n, 7.0);
+            expectContrast("textSecondary", l.textSecondary, n, 4.5);
+            expectContrast("textMuted", l.textMuted, n, 3.0);
+            expectContrast("accent", l.accent.accent, n, 3.0);
+            CHECK(luminance(bg.color) < 0.12);      // every theme is a dark one: pictures and video lead
+        }
+        const std::string key = l.key;
+        for (const Named &bg: {Named{"background", l.background}, Named{"surface", l.surface}, Named{"card", l.card}}) {
+            const std::string where = key + " " + bg.name;
+            const Named n{where.c_str(), bg.color};
+            expectContrast("success", SUCCESS, n, 4.5);
+            expectContrast("warning", WARNING, n, 4.5);
+            expectContrast("danger", DANGER, n, 4.5);
+            expectContrast("accent text", l.accent.text, n, 4.5);
+            for (const Accent &a: ACCENTS) {        // chosen in place of the theme's own: marks and bars, words
+                const std::string who = where + " " + a.key;
+                expectContrast("chosen accent", a.accent, {who.c_str(), bg.color}, 3.0);
+                expectContrast("chosen accent text", a.text, {who.c_str(), bg.color}, 4.5);
+            }
+        }
+        for (const Accent &a: ACCENTS) {
+            const std::string who = key + " focus " + a.key;
+            expectContrast("chosen accent", a.accent, {who.c_str(), l.accent.focus}, 2.2);    // beside a focused row's plate
+        }
+        const std::string plate = key + " plate", fill = key + " accent";
+        expectContrast("textOnLight", l.textOnLight, {plate.c_str(), l.plate}, 7.0);
+        expectContrast("onAccent", l.accent.onAccent, {fill.c_str(), l.accent.accent}, 4.5);
+        CHECK(contrast(l.plate, l.background) >= 7.0);
+        for (const Rgba &m: l.monogram) {
+            expectContrast("initials", l.textStrong, {key.c_str(), m}, 4.5);
+        }
+        // step by step lighter, the focused row told from the page and from a resting row
+        CHECK(luminance(l.background) < luminance(l.surface));
+        CHECK(luminance(l.surface) < luminance(l.card));
+        CHECK(luminance(l.card) < luminance(l.surfaceElevated));
+        CHECK(luminance(l.surfaceElevated) < luminance(l.cardHover));
+        CHECK(contrast(l.accent.focus, l.background) >= 1.2);
+        CHECK(contrast(l.accent.focus, l.surface) >= 1.1);
+        CHECK(contrast(l.switchOff, l.surface) >= 1.3);
+        CHECK(contrast(l.switchKnobOff, l.switchOff) >= 3.0);
+        CHECK(l.corner >= 0 && l.corner <= 18);
+        for (int j = 0; j < i; j++) {
+            CHECK(std::string(LOOKS[j].key) != l.key);
+        }
+        if (l.lit()) {      // a focused row's and button's lit end
+            expectContrast("textStrong", l.textStrong, {(key + " lit row").c_str(), l.focusLit}, 4.5);
+            expectContrast("textSecondary", l.textSecondary, {(key + " lit row").c_str(), l.focusLit}, 3.0);
+            expectContrast("accent", l.accent.accent, {(key + " lit row").c_str(), l.focusLit}, 2.2);
+            expectContrast("textOnLight", l.textOnLight, {(key + " lit plate").c_str(), l.plateLit}, 7.0);
+        }
+    }
+    CHECK(!LOOKS[DEFAULT_LOOK].lit() && !LOOKS[lookIndex("black")].lit());       // flat pages stay flat
+    CHECK(LOOKS[DEFAULT_LOOK].neutral() && LOOKS[lookIndex("cover")].neutral() && !LOOKS[lookIndex("ember")].neutral());
+    // UI6's themes that are gone open in the one nearest to them
+    for (const auto &g: GONE) {
+        CHECK(lookIndex(g[0]) > 0 && lookIndex(g[0]) == lookIndex(g[1]));
+    }
+    CHECK_EQ(lookIndex("no-such-theme"), -1);
+    CHECK_EQ(lookIndex(""), -1);
+    CHECK_EQ(lookIndex(nullptr), -1);
+}
+
 TEST(theme_no_colour_literals_outside_the_theme) {
     const char *src = std::getenv("PS4IPTV_SOURCE_DIR");
     if (!src) {
@@ -203,7 +282,7 @@ TEST(theme_no_colour_literals_outside_the_theme) {
     for (const char *dir: {"screens", "ui", "app"}) {
         for (const auto &e: fsys::recursive_directory_iterator(fsys::path(src) / dir)) {
             std::string name = e.path().filename().string();
-            if (!e.is_regular_file() || name == "theme.h" || name == "palette.h") {
+            if (!e.is_regular_file() || name == "theme.h" || name == "palette.h" || name == "looks.h") {
                 continue;
             }
             if (e.path().extension() != ".cpp" && e.path().extension() != ".h") {

@@ -8,7 +8,10 @@ extern "C" {
 #include <libavformat/avio.h>
 }
 
+#include "../network/film_bridge.h"
+#include "../network/film_stream.h"
 #include "../network/netguard.h"
+#include "../ui2/receive_buffer.h"
 #include "playback.h"
 #if V7_NATIVE
 #include "../native/screen.h"
@@ -207,6 +210,7 @@ bool Playback::init(const std::string &configDir, const std::string &caBundle) {
     // Without a CA bundle nothing could be verified: HTTPS then fails with a certificate error, it is never
     // downgraded to an unverified connection.
     int verify = mpv_set_option_string(h, "tls-verify", "yes");
+    caFile = caBundle;
     int ca = caBundle.empty() ? -1 : mpv_set_option_string(h, "tls-ca-file", caBundle.c_str());
     LOG_I("player", "FFmpeg protocols: %s; HTTPS playback %s (certificate verification %s, CA bundle %s)",
           list.c_str(), protocols::httpsPlayable() ? "available" : "NOT available", verify >= 0 ? "on" : "not set",
@@ -299,11 +303,13 @@ void Playback::shutdown() {
 #ifdef PS4IPTV_HWDEC_VALIDATED
     endSessionDiagnostics();
 #endif
+    closeFilm();
     if (mpv != nullptr) {
         answerHooks();
         delete mpv;  // mpv_render_context_free + mpv_terminate_destroy (GL context still alive)
         mpv = nullptr;
     }
+    filmstream::waitForAll(2);   // before libcurl goes
 }
 
 std::string Playback::initError() const {
@@ -318,6 +324,7 @@ void Playback::open(const std::string &url, const std::string &format) {
 }
 
 void Playback::resetForOpen(const std::string &format) {
+    closeFilm();
     endSessionDiagnostics();   // the previous file's (nothing is written when it rendered nothing)
     netguard::streamOpening(); // NG25: a subtitle check reading a file in the background stops before mpv connects
     subprobe::reset();         // NG24: this file's subtitle drawing from now on
@@ -348,6 +355,7 @@ void Playback::resetForOpen(const std::string &format) {
     stopRequested = false;
     openedAt = now;
     firstFrameAt = -1;
+    openingTold = false;
     frameBase = 0;
     lastStats = 0;
     stats.reset();   // answers still on their way are about the file before
@@ -484,17 +492,39 @@ void Playback::open(const std::string &address, const std::string &format, const
 
     st = PlaybackState::Opening;
     exitflow::step(exitflow::Step::PlaybackOpen);
+    const bool direct = directNextOpen;
+    directNextOpen = false;
+    const std::string scheme = protocols::scheme(url);
+    const bool http = scheme == "http" || scheme == "https";
+    if (options.ownReader && http && !direct && directOrigins.count(protocols::origin(url)) == 0) {
+        filmstream::Ask ask;
+        ask.url = url;
+        ask.name = options.fileName;
+        ask.userAgent = customUserAgent.empty() ? defaultUserAgent : customUserAgent;
+        ask.headers = customHeaders;
+        ask.caBundle = caFile;
+        ask.resumes = options.start > 0;
+        ask.patience = stability::networkTimeout(bufferPreset);
+        ask.receiveBuffer = receivebuffer::size().asked;
+        film = filmstream::Film::start(ask);
+    }
     std::string loadOptions = "pause=yes,speed=1";   // pPlay: start paused, resume on MPV_EVENT_FILE_LOADED
     if (options.start > 0) {
         // exact saved position, no offset (see OpenOptions::start; an HLS film: onPreloaded)
         startAt = options.start;
         loadOptions += diag::format(",start=%.3f", options.start);
+        if (localFile.empty() && options.chooseTracks) {
+            // UI8A: a film over the network goes on at the picture mpv can begin with, up to some seconds earlier. The
+            // exact place cost its download, its decoding and its processing up to there, only to be thrown away:
+            // 9 s of film, up to 6 s of waiting on the console (UI7A). Local files stay exact, HLS too (onPreloaded)
+            loadOptions += ",hr-seek=no";
+        }
         LOG_I("player", "resuming at %.3fs", options.start);
     }
     if (!options.extraLoadOptions.empty()) {
         loadOptions += "," + options.extraLoadOptions;
     }
-    int res = mpv->load(url, Mpv::LoadType::Replace, loadOptions);
+    int res = mpv->load(film ? filmstream::bridge::address(film) : url, Mpv::LoadType::Replace, loadOptions);
     if (res != 0) {
         fail(PlaybackError::Other, i18n::tr("player.error"), diag::format("loadfile: %d (%s)", res, mpv_error_string(res)));
         return;
@@ -505,7 +535,84 @@ void Playback::open(const std::string &address, const std::string &format, const
     }
 }
 
+void Playback::closeFilm() {
+    if (film) {
+        film->close();
+        film.reset();
+    }
+}
+
+bool Playback::openDirect(const char *why) {
+    if (!film || reopenAddress.empty() || started()) {
+        return false;
+    }
+    LOG_I("player", "opened again by FFmpeg after %.2fs (%s)", now - openedAt, why);
+    if (film->state() == filmstream::State::Unsuitable) {
+        directOrigins.insert(protocols::origin(reopenAddress));
+    }
+    directNextOpen = true;
+    rendererReopenPending = true;   // the lines on their way are about the file before
+    const std::string address = reopenAddress, format = reopenFormat;
+    const OpenOptions options = reopenOptions;
+    open(address, format, options);
+    return true;
+}
+
+void Playback::watchFilm() {
+    if (!film || (st != PlaybackState::Opening && st != PlaybackState::Buffering && st != PlaybackState::Playing
+                  && st != PlaybackState::Paused)) {
+        return;
+    }
+    if (film->state() == filmstream::State::Unsuitable) {
+        openDirect("not a file it can read in parts");
+        return;
+    }
+    const filmstream::Trouble t = film->trouble();
+    if (t.kind == filmstream::Kind::None) {
+        return;
+    }
+    const std::string text = t.text;
+    // nothing of it came: FFmpeg gets its try, except where the answer is the same for everybody
+    if (t.final && film->figures().size <= 0 && t.kind != filmstream::Kind::Certificate
+        && !(t.kind == filmstream::Kind::Http && (t.status == 401 || t.status == 404 || t.status == 410))
+        && openDirect(text.c_str())) {
+        return;
+    }
+    if (firstNetworkError.empty()) {
+        firstNetworkError = text;
+    }
+    switch (t.kind) {
+        case filmstream::Kind::Http:
+            httpFailed((int) t.status, text);
+            break;
+        case filmstream::Kind::Certificate:
+            fail(PlaybackError::TlsCertificate, i18n::tr("player.tls_certificate"), text);
+            break;
+        case filmstream::Kind::Tls:
+            requestFailed(PlaybackError::Tls, i18n::tr("player.tls_failed"), text);
+            break;
+        default:
+            requestFailed(PlaybackError::Network, i18n::tr("player.network"), text);
+            break;
+    }
+}
+
+void Playback::httpFailed(int status, const std::string &text) {
+    if (status == 403) {
+        requestFailed(PlaybackError::Http403, i18n::tr("player.http_403"), text);
+    } else if (status == 404) {
+        requestFailed(PlaybackError::HttpClient, i18n::tr("player.http_404"), text);
+    } else if (status == 401) {
+        requestFailed(PlaybackError::HttpClient, i18n::tr("player.http_401"), text);
+    } else {
+        const size_t at = text.find("HTTP error");
+        requestFailed(PlaybackError::HttpOther,
+                      i18n::tr("player.http_other", {at == std::string::npos ? text : text.substr(at)}), text);
+    }
+}
+
 void Playback::stop() {
+    closeFilm();
     if (!available() || st == PlaybackState::Idle) {
         st = PlaybackState::Idle;
         return;
@@ -848,6 +955,11 @@ void Playback::applyBuffering(const StatValues &v) {
     sm.videoBitrate = si.videoBitrate;
     sm.dropped = si.droppedFrames;
     sm.decoderDrops = si.decoderDrops;
+    if (film) {
+        const filmstream::Figures f = film->figures();
+        sm.sourceBits = (double) f.rateNow * 8;
+        sm.averageBits = si.duration > 0 ? (double) f.size * 8 / si.duration : 0;
+    }
     const int waitsBefore = bufferAdapt.waits();
     bufferpolicy::Decision d = bufferAdapt.update(sm);
     if (!available()) {
@@ -1469,6 +1581,8 @@ void Playback::onSetPropertyReply(const mpv_event *ev) {
         LOG_W("player", "subtitle selection rejected: %d (%s)", ev->error, mpv_error_string(ev->error));
     } else if (ev->reply_userdata == REPLY_FRAMEDROP) {
         LOG_W("player", "frame dropping rejected: %d (%s)", ev->error, mpv_error_string(ev->error));
+    } else if (ev->reply_userdata == REPLY_START) {
+        LOG_W("player", "start rejected: %d (%s)", ev->error, mpv_error_string(ev->error));
     } else if (ev->reply_userdata == REPLY_BUFFER) {
         LOG_W("buffer", "buffer option rejected: %d (%s)", ev->error, mpv_error_string(ev->error));
     }
@@ -1717,14 +1831,27 @@ void Playback::update(double t) {
     if (colour.holdSince >= 0) {
         // NG22: started when its picture can be shown, or after COLOUR_HOLD_MAX as before (the clock runs then)
         const bool ready = pictureReady();
+        double holdLimit = colour.plan.fit || colour.plan.cpuFit ? COLOUR_HOLD_FIT_MAX : COLOUR_HOLD_MAX;
+#if V7_NATIVE
+        if (enhanceApplied && gpu::warmup::busy()) {
+            holdLimit = std::max(holdLimit, COLOUR_HOLD_CHECK_MAX);
+        }
+#endif
         if (st != PlaybackState::Buffering) {
             colour.holdSince = -1;   // closed, failed or ended meanwhile
-        } else if (ready || now - colour.holdSince >= (colour.plan.fit || colour.plan.cpuFit ? COLOUR_HOLD_FIT_MAX
-                                                                                            : COLOUR_HOLD_MAX)) {
+        } else if (ready || now - colour.holdSince >= holdLimit) {
             LOG_I("player", "colour: started %.2f s after loading%s", now - colour.holdSince,
                   ready ? ", its picture ready" : ": its picture not ready yet (started as before)");
             colour.holdSince = -1;
-            mpv->resume();
+            // UI10: queued. The filters were often changed a moment ago: mpv's core then waits for this thread to draw,
+            // and waiting for its answer here held both up until mpv's limit of 0.2 s (vo_libmpv.c, flip_page), with
+            // the first picture standing still (play-4k-1600p-restore: 250 ms)
+            const char *no = "no";   // i18n-exempt: mpv option value
+            const int res = mpv_set_property_async(mpv->getHandle(), REPLY_START, "pause", MPV_FORMAT_STRING, &no);
+            if (res < 0) {
+                LOG_W("player", "start not queued: %d (%s)", res, mpv_error_string(res));
+                mpv->resume();
+            }
         }
     }
     if (colour.pendingSince >= 0 && now - colour.pendingSince >= COLOUR_PENDING_MAX) {
@@ -1750,6 +1877,7 @@ void Playback::update(double t) {
         }
     }
 
+    watchFilm();
     if ((st == PlaybackState::Opening || st == PlaybackState::Buffering || st == PlaybackState::Playing)
         && requests.giveUp(st != PlaybackState::Opening, started(), now)) {
         LOG_W("player", "nothing arrives after the failed request: stopped");
@@ -1766,13 +1894,19 @@ void Playback::update(double t) {
         lastStats = now;
     }
     if (st == PlaybackState::Buffering || st == PlaybackState::Playing) {
-        if (now - lastStats >= 0.25   // progress / cache state for stall detection
+        if (now - lastStats >= (bufferAdapt.opening() ? 0.1 : 0.25)  // progress / cache state for stall detection
             && stats.request(mpv->getHandle(), tracks::selected(trackItems, tracks::Kind::Subtitle) != nullptr, now)) {
             lastStats = now;
         }
         if (st == PlaybackState::Buffering && firstFrameAt >= 0 && !cachePaused && lastProgress >= now - 1.5
             && colour.holdSince < 0) {
             st = PlaybackState::Playing;
+            if (!openingTold) {
+                openingTold = true;
+                LOG_I("player", "opening: first picture after %.2fs, playing after %.2fs, %.1f s ahead%s",
+                      firstFrameAt - openedAt, now - openedAt, si.cacheSeconds,
+                      film ? (" (read by the app: " + film->figures().line() + ")").c_str() : "");
+            }
         }
     }
 }
@@ -2386,16 +2520,7 @@ void Playback::onLog(const mpv_event_log_message *msg) {
             if (firstNetworkError.empty()) {
                 firstNetworkError = text;
             }
-            if (m.status == 403) {
-                requestFailed(PlaybackError::Http403, i18n::tr("player.http_403"), text);
-            } else if (m.status == 404) {
-                requestFailed(PlaybackError::HttpClient, i18n::tr("player.http_404"), text);
-            } else if (m.status == 401) {
-                requestFailed(PlaybackError::HttpClient, i18n::tr("player.http_401"), text);
-            } else {
-                requestFailed(PlaybackError::HttpOther,
-                              i18n::tr("player.http_other", {text.substr(text.find("HTTP error"))}), text);
-            }
+            httpFailed(m.status, text);
             return;
         case mpvmsg::Kind::TlsCertificate:
         case mpvmsg::Kind::TlsCaBundle:
@@ -2529,6 +2654,15 @@ void Playback::onEndFile(const mpv_event_end_file *ef) {
     if (ef->reason == MPV_END_FILE_REASON_REDIRECT) {
         entryId = -1;  // mpv resolved a playlist: follow its first entry
         return;
+    }
+    if (film && (ef->reason == MPV_END_FILE_REASON_ERROR || ef->reason == MPV_END_FILE_REASON_EOF)) {
+        // UI8A: why it ended may not have been asked for yet; the watch can open it again
+        const PlaybackState before = st;
+        const int64_t entry = entryId;
+        watchFilm();
+        if (st != before || entryId != entry) {
+            return;
+        }
     }
     if (ef->reason == MPV_END_FILE_REASON_ERROR) {
         // a failed request says more than "loading failed" or "unknown format"

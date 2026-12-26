@@ -641,6 +641,78 @@ KERNEL void selSweep(SEL_ARGS) {
     wb[SL_WORK_MODE1(s.N) + at] = (uchar) mode;
 }
 
+// ---- selMend: one item per output block ----------------------------------------------------------------------------
+
+INLINE int apart(uint a, uint b) { return magnitude(vx(a) - vx(b)) + magnitude(vy(a) - vy(b)); }
+
+// how many blocks around (r0 .. r1, c0 .. c1) move as v does
+INLINE int movingAs(__global const uint *of, int cols, int r0, int r1, int c0, int c1, uint v) {
+    int n = 0;
+    ONE_AT_A_TIME
+    for (int rr = r0; rr <= r1; rr++) {
+        ONE_AT_A_TIME
+        for (int cc = c0; cc <= c1; cc++) {
+            n += apart(of[rr * cols + cc], v) <= SL_MEND_NEAR;
+        }
+    }
+    return n;
+}
+
+// how badly the picture before and after match along v (Selection::mend()'s matched())
+INLINE int matchedAlong(const Sel *s, int c, int r, uint v) {
+    const int ax = 16 * c - part(vx(v), s->phase), ay = 16 * r - part(vy(v), s->phase);
+    if (gone(ax, ay, s->width, s->height) || gone(ax + vx(v), ay + vy(v), s->width, s->height)) {
+        return SL_OUTSIDE * SL_AREA;
+    }
+    return windowSadPlanes(s, ax, ay, ax + vx(v), ay + vy(v));
+}
+
+KERNEL void selMend(SEL_ARGS) {
+    const Sel s = SEL_OF();
+    const int at = (int) (GROUP_X() * 64 + ITEM());
+    if (at >= (int) s.N) {
+        return;
+    }
+    const int c = at % s.cols, r = at / s.cols;
+    __global uchar *wb = workBytes(&s);
+    __global const uint *now = s.work + SL_WORK_OUT1(s.N);
+    const uint own = now[at];
+    int mode = wb[SL_WORK_MODE1(s.N) + at];
+    uint v = own;
+    const int r0 = most(0, r - SL_MEND_RADIUS), r1 = least(s.rows - 1, r + SL_MEND_RADIUS);
+    const int c0 = most(0, c - SL_MEND_RADIUS), c1 = least(s.cols - 1, c + SL_MEND_RADIUS);
+    const int mine = movingAs(now, s.cols, r0, r1, c0, c1, own);
+    if (2 * mine < (r1 - r0 + 1) * (c1 - c0 + 1)) {
+        const int allowed = least(SL_MEND_GOOD * SL_AREA, mode == SL_MODE_BOTH
+                                  ? matchedAlong(&s, c, r, own) + SL_MEND_WORSE * SL_AREA : SL_MEND_ONE * SL_AREA);
+        int best = mine * SL_MEND_RATIO;
+        ONE_AT_A_TIME
+        for (int i = 0; i < 16; i++) {
+            // the blocks around it, some further out (Selection::mend()'s RING): dx + 3 and dy + 3 of each in 4 bits
+            const uint low = i < 8 ? 0x34324323u : 0x36306303u, high = i < 8 ? 0x55155111u : 0x44244222u;
+            const uint q = ((i & 7) < 4 ? low : high) >> (8 * (i & 3));
+            const int cc = c + (int) (q >> 4 & 15u) - 3, rr = r + (int) (q & 15u) - 3;
+            if (cc < 0 || rr < 0 || cc >= s.cols || rr >= s.rows) {
+                continue;
+            }
+            const uint u = now[rr * s.cols + cc];
+            if (u == v || apart(u, own) <= SL_MEND_NEAR) {
+                continue;
+            }
+            const int n = movingAs(now, s.cols, r0, r1, c0, c1, u);
+            if (n >= SL_MEND_LEAST && n > best && matchedAlong(&s, c, r, u) <= allowed) {
+                best = n;
+                v = u;
+            }
+        }
+        if (v != own) {
+            mode = SL_MODE_BOTH;
+        }
+    }
+    s.work[SL_WORK_OUT0(s.N) + at] = v;
+    wb[SL_WORK_MODE0(s.N) + at] = (uchar) mode;
+}
+
 // ---- selBad: one item per output block -----------------------------------------------------------------------------
 
 KERNEL void selBad(SEL_ARGS) {
@@ -652,8 +724,17 @@ KERNEL void selBad(SEL_ARGS) {
     const int c = at % s.cols, r = at / s.cols;
     __global uchar *wb = workBytes(&s);
     int bad = 0;
-    if ((wb[SL_WORK_MODE1(s.N) + at] & 3) == SL_MODE_BOTH) {
-        const uint v = s.work[SL_WORK_OUT1(s.N) + at];
+    __global const uint *mended = s.work + SL_WORK_OUT0(s.N);
+    const uint v = mended[at];
+    int others = 0;   // neighbours that move otherwise
+    ONE_AT_A_TIME
+    for (int rr = most(0, r - 1); rr <= least(s.rows - 1, r + 1); rr++) {
+        ONE_AT_A_TIME
+        for (int cc = most(0, c - 1); cc <= least(s.cols - 1, c + 1); cc++) {
+            others += apart(mended[rr * s.cols + cc], v) > SL_LOOSE_NEAR;
+        }
+    }
+    if ((wb[SL_WORK_MODE0(s.N) + at] & 3) == SL_MODE_BOTH) {
         const int ax = limit(16 * c - part(vx(v), s.phase), -16, 2 * s.width);
         const int ay = limit(16 * r - part(vy(v), s.phase), -16, 2 * s.height);
         const int bx = limit(ax + vx(v), -16, 2 * s.width), by = limit(ay + vy(v), -16, 2 * s.height);
@@ -670,8 +751,9 @@ KERNEL void selBad(SEL_ARGS) {
         const int d = (int) sum;
         __global const uint *actA = s.pair + SL_PAIR_ACT_A(s.N, s.NA), *actB = s.pair + SL_PAIR_ACT_B(s.N, s.NA);
         bad = d >= SL_TRUST_DIFF * 64 && (d >> 6) * 256 * 16 >= SL_TRUST_DETAIL
-              * least(activityAt(actA, s.actW, s.actH, ax, ay), activityAt(actB, s.actW, s.actH, bx, by));
+              * least(activityAt(actA, s.actW, s.actH, ax, ay), activityAt(actB, s.actW, s.actH, bx, by)) ? SL_IS_BAD : 0;
     }
+    bad |= others > SL_LOOSE_OTHERS ? SL_IS_LOOSE : 0;
     wb[SL_WORK_BAD(s.N) + at] = (uchar) bad;
 }
 
@@ -688,20 +770,24 @@ KERNEL void selTrust(SEL_ARGS) {
     __global const uchar *bad = wb + SL_WORK_BAD(s.N);
     const int r0 = most(0, r - SL_TRUST_RADIUS), r1 = least(s.rows - 1, r + SL_TRUST_RADIUS);
     const int c0 = most(0, c - SL_TRUST_RADIUS), c1 = least(s.cols - 1, c + SL_TRUST_RADIUS);
-    int sum = 0;
+    int sum = 0, loose = 0;
     ONE_AT_A_TIME
     for (int rr = r0; rr <= r1; rr++) {
         ONE_AT_A_TIME
         for (int cc = c0; cc <= c1; cc++) {
-            sum += bad[rr * s.cols + cc];
+            const int b = bad[rr * s.cols + cc];
+            sum += b & SL_IS_BAD;
+            loose += b >> 1;
         }
     }
-    const int share = 100 * sum / ((r1 - r0 + 1) * (c1 - c0 + 1));
-    const int trust = limit((SL_TRUST_TO - share) * 16 / (SL_TRUST_TO - SL_TRUST_FROM), 0, 16);
+    const int all = (r1 - r0 + 1) * (c1 - c0 + 1), share = 100 * sum / all, apartShare = 100 * loose / all;
+    const int trust = least(limit((SL_TRUST_TO - share) * 16 / (SL_TRUST_TO - SL_TRUST_FROM), 0, 16),
+                            share < SL_LOOSE_BAD ? 16 : limit((SL_LOOSE_TO - apartShare) * 16 / (SL_LOOSE_TO - SL_LOOSE_FROM), 0, 16));
     const int graphic = pairBytes(&s)[SL_PAIR_GRAPHIC(s.N) + at] != 0;
-    const int mode = wb[SL_WORK_MODE1(s.N) + at] | (graphic ? SL_MODE_HOLD : 0);
+    // a block nobody trusts moves nowhere: its neighbours are not drawn with its movement either
+    const int mode = (trust == 0 ? SL_MODE_BOTH : wb[SL_WORK_MODE0(s.N) + at]) | (graphic ? SL_MODE_HOLD : 0);
     wb[SL_WORK_TRUST(s.N) + at] = (uchar) trust;
-    s.blocks[2 * at] = s.work[SL_WORK_OUT1(s.N) + at];
+    s.blocks[2 * at] = trust == 0 ? 0u : s.work[SL_WORK_OUT0(s.N) + at];
     s.blocks[2 * at + 1] = (uint) trust | (uint) mode << 8;
 }
 

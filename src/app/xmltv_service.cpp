@@ -212,12 +212,13 @@ void XmltvService::build(std::shared_ptr<Plan> pl) {
             http::Request req;
             req.url = url;
             req.cancel = token.shared();
-            req.connectTimeoutMs = 10000;
+            req.connectTimeoutMs = 15000;
             req.totalTimeoutMs = 20 * 60 * 1000;   // MAX_DOWNLOAD at MAX_SPEED is under three minutes
             req.stallTimeoutS = 30;
             req.maxBytes = MAX_DOWNLOAD;
             req.userAgent = pl->userAgent;
             req.maxBytesPerSecond = MAX_SPEED;
+            req.background = true;
             req.sink = [&](const char *d, size_t n) {
                 if (kind == 0) {
                     head.append(d, n);

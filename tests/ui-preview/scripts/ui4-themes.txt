@@ -1,0 +1,35 @@
+# UI4: Settings > Appearance > Theme: look around, apply one, come back to it, the accent's row
+wait 5
+open settings
+wait 1
+press x
+wait 1
+shot appearance
+press x
+wait 3
+where
+shot themes-1
+press right
+wait 0.08
+shot themes-cross
+wait 0.8
+shot themes-2
+press right 3
+wait 0.8
+shot themes-5
+press x
+wait 3
+where
+shot applied
+press o
+wait 1.5
+shot appearance-applied
+press down 1
+wait 0.6
+shot accent-row
+press right 4
+wait 0.4
+press x
+wait 2
+shot accent-chosen
+quit

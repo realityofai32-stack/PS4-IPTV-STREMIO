@@ -1,0 +1,33 @@
+# UI5: a theme chosen while the app runs: the side menu, its strip and Home follow it at once
+wait 5
+press left
+wait 0.8
+shot menu-before
+press right
+open settings
+wait 1
+press x
+wait 1
+press x
+wait 3
+press right 4
+wait 0.8
+shot gallery-5
+press right 4
+wait 0.8
+shot gallery-9
+press x
+wait 3
+shot applied
+press o
+wait 1
+press o
+wait 1
+press o
+wait 2
+where
+shot home-after
+press left
+wait 0.8
+shot menu-after
+quit

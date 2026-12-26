@@ -12,7 +12,7 @@ SOURCES="src/player/enhance/motion.cpp src/player/enhance/selection.cpp src/play
     src/platform/redact.cpp src/platform/fs.cpp src/platform/thread_tuning.cpp src/platform/thread_id.cpp
     src/platform/termination.cpp src/player/gpu/painter.cpp src/player/gpu/painter_motion.cpp src/player/gpu/painter_restore.cpp src/player/gpu/painter_select.cpp src/player/gpu/motion_plan.cpp src/player/gpu/frame_pool.cpp src/player/gpu/warm_up.cpp
     src/player/enhance/pipeline.cpp src/player/enhance/restoration.cpp src/player/enhance/task_pool.cpp
-    src/player/bench/gpu_bench.cpp src/player/enhance/session.cpp src/player/enhance/capture.cpp src/core/hash.cpp"
+    src/player/bench/gpu_bench.cpp src/player/enhance/session.cpp src/player/enhance/repeats.cpp src/player/enhance/capture.cpp src/core/hash.cpp"
 ASAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
 CL='-DHOST_CL_FILE="../../src/player/gpu/paint.cl"'
 g++ $FLAGS $ASAN "$CL" tests/v7-ng9/test_motion_engine.cpp $SOURCES -o "$out/test_motion_engine"

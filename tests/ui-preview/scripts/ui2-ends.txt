@@ -1,0 +1,25 @@
+# the player's ends (xtream, PREVIEW_VIDEO=<45 s>): the next episode's card with its picture, the next one starting by
+# itself. An episode never begun, from the series' own page (Discover)
+wait 5
+press r1
+wait 2
+press down
+wait 1.2
+press x
+wait 2.2
+press down
+wait 0.4
+press right 3
+wait 0.8
+shot episodes
+press x
+wait 3
+where
+shot card-1
+wait 2
+shot card-2
+wait 5
+shot next
+wait 3
+shot next-card
+quit

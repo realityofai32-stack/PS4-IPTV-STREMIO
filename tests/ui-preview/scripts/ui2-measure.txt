@@ -1,0 +1,7 @@
+# the interface measurement from start to end (interface-measurement.txt in the data folder); PREVIEW_TIMEOUT=600
+wait 7
+open ui-measure
+wait 440
+where after
+shot 01-after
+quit

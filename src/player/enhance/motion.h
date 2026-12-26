@@ -22,6 +22,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <functional>
 #include <string>
 #include <vector>
@@ -109,6 +110,16 @@ namespace enhance {
         STEPS
     };
 
+    // UI4: work in small parts (a fraction of a millisecond each)
+    class AheadWork {
+    public:
+        virtual ~AheadWork() = default;
+
+        virtual bool more() const = 0;
+
+        virtual void step() = 0;       // one part, with more() only
+    };
+
     // Everything the last step of render() needs: what to draw, not how. The memory belongs to the caller and stays as
     // it is until paint() returns.
     struct PaintJob {
@@ -125,6 +136,9 @@ namespace enhance {
         const uint8_t *modes = nullptr;   // NATIVE5 (Effort::select): per 8x8 block, MODE_* of selection.h; trust is final
         // NATIVE5: the graphics processor chooses as well (PictureMaker::selects()): vectors, trust and modes are null
         SelectWork *select = nullptr;
+        // UI4: what this thread can do while the other processor draws (the pair's next picture): a maker that waits
+        // calls it instead of sleeping, on the thread that called paint(). It touches nothing of this job
+        AheadWork *ahead = nullptr;
     };
 
     // Another way to find the vectors of PairMotion::analyse(), such as a graphics processor: exactly the processor's
@@ -226,8 +240,12 @@ namespace enhance {
 
         // the picture at `phase` (0..1) between the analysed pictures, as a whole. false: too much of it has no match,
         // bad input, or stopped (out may be partly written then). maker: draws it if it can, else this thread does.
+        // UI4: next = the phase of the picture asked for after this one (NaN: none, or not known). While the maker draws,
+        // this thread already finds that one's vectors (PaintJob::ahead); the pictures are the same either way.
         bool render(const Image &from, const Image &to, double phase, const Image &out, const Stop *stop = nullptr,
-                    PictureMaker *maker = nullptr);
+                    PictureMaker *maker = nullptr, double next = std::numeric_limits<double>::quiet_NaN());
+
+        double aheadSeconds() const { return aheadTime; }   // ... of that work since analyse()
 
         // How render() may share the CPU drawing of a picture: split(n, f) calls f(0) .. f(n - 1), on other threads
         // where some are idle, and returns when all have returned (TaskPool::parallel). Empty: all on this thread.
@@ -240,6 +258,9 @@ namespace enhance {
 
         // of the last render(): blocks without a good match, 0..1
         double uncertain() const { return uncertainShare; }
+        // UI3B: the last render() drew nothing because more than half of the picture has no partner in the other one (a
+        // muzzle flash, a light coming on): decided, not late and not a failure
+        bool tooDifferent() const { return refused; }
 
         double residual() const { return meanResidual; }   // of the last analyse(), per pixel
 
@@ -304,6 +325,7 @@ namespace enhance {
         double lightShare = 0;
         double waited = 0;
         double meanResidual = 0, uncertainShare = 1, coveredShare = 1;
+        bool refused = false;   // tooDifferent()
         Effort effort;
         double spent[STEPS] = {}, lapStart = 0;
         Grid grid[Pyramid::LEVELS];          // [0] = 1/2 size .. [3] = 1/16 size (scratch of search())
@@ -316,14 +338,41 @@ namespace enhance {
         std::vector<Vector> paths;           // PATHS vectors per output block that cross it
         std::vector<uint8_t> pathCount;
         std::vector<Vector> chosen;          // 16x16 output blocks
-        std::vector<Vector> fine;            // 8x8 output blocks
         std::vector<uint8_t> trust;          // ... 0..16
         std::vector<uint16_t> rowSums;       // smoothTrust()
-        std::vector<uint8_t> smooth;         // ... 0..16: the trust of the block's surroundings
         std::vector<uint8_t> stationary;     // matching tiles kept at their original positions
         // NG18-FIX5: ... as this picture draws them (render): a still tile a line or ball passes over at its phase is
         // drawn moving (PASS_MAP); the Painter and the GPU's drawing take this one
-        std::vector<uint8_t> drawnStill;
+        //
+        // UI4: one made picture's vectors, up to its drawing, in rows of blocks (planStep). Two: while one is drawn (it
+        // keeps what the drawing reads), the next is made. The scratch above belongs to the one being made
+        struct Plan {
+            enum Stage { Paths, Vectors, Lonely, Blocks, Smooth, Ready };
+            Stage stage = Ready;
+            bool begun = false;              // for `phase` between these two pictures (analyse() forgets it)
+            double phase = 0;
+            const uint8_t *between[2] = {};
+            int p256 = 0, row = 0;
+            long bad = 0;
+            double uncertain = 1;
+            bool refused = false;
+            std::vector<Vector> fine;        // 8x8 output blocks
+            std::vector<uint8_t> smooth;     // ... 0..16: the trust of the block's surroundings
+            std::vector<uint8_t> drawnStill;
+        };
+        Plan plans[2];
+        int planned = 0;                     // the one the last render() drew
+        double aheadTime = 0;
+
+        class Ahead;
+
+        void beginPlan(Plan &plan, const Image &from, const Image &to, double phase) const;
+
+        void planStep(Plan &plan, const Image &from, const Image &to);   // the next rows; not at Ready
+
+        void vectorsOf(int row, int p256, const Plane &a0, const Plane &b0);
+
+        void blocksOf(Plan &plan, int row, const Image &from, const Image &to);
         Selection selection;                 // NATIVE5 (Effort::select)
         bool selectedLast = false;           // NATIVE5-FIX2: selected()
 
@@ -331,6 +380,12 @@ namespace enhance {
                     const Stop *stop);
 
         void reverseForward();
+
+        // UI3: a pattern that repeats (a shutter, blinds, a fence, a grille) also matches one repetition away, and noise
+        // decides which: single blocks then jump and the pattern is drawn in pieces. Where the block looks the same moved
+        // by the difference of two vectors, it cannot say which one is right: it takes the one the picture around follows
+        bool settleRepeats(int direction, const Plane &a0, const Plane &b0);   // true: a vector changed
+        std::vector<uint8_t> settled[2];   // its scratch, one a direction (they run at the same time)
 
         struct Unmatched {
             double detailed = 0;   // share of the blocks that have enough detail to say anything
@@ -348,12 +403,15 @@ namespace enhance {
         Vector smallObject(const Plane &a0, const Plane &b0, int x, int y, int p256, const Vector *candidates, int n,
                            const Vector &chosen, int &difference) const;
 
-        void findPaths(int p256);
+        // UI3: the share of the first picture's detailed blocks that moved about like v and match well there
+        double matchedShare(const Vector &v) const;
+
+        void findPaths(int p256, int direction, int row);
 
         bool renderSelected(const Image &from, const Image &to, double phase, int p256, const Image &out,
                             const Stop *stop, PictureMaker *maker);
 
-        void smoothTrust();
+        void smoothTrust(std::vector<uint8_t> &smooth);
 
         void lap(Step done);   // the time since the last one was spent on this step
 

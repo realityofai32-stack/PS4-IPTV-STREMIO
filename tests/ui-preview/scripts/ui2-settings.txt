@@ -1,0 +1,37 @@
+# the settings: every category, a choice, the colours
+wait 6
+open settings
+wait 1
+shot settings
+press x
+wait 0.6
+press right 3
+wait 0.4
+shot appearance
+press r2
+wait 0.5
+press x
+wait 0.8
+shot playback-choice
+press o
+wait 0.5
+press r2
+wait 0.5
+shot video
+press r2
+wait 0.5
+shot audio
+press r2
+press down 2
+wait 1
+shot subtitles
+press r2
+wait 0.5
+shot storage
+press r2 2
+wait 0.5
+shot language
+press r2 2
+wait 0.5
+shot about
+quit

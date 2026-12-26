@@ -16,7 +16,7 @@ fi
 mkdir -p "$b/data"
 # NEXT1 P8: PREVIEW_SMB_SHARES=<network_shares.json> starts with these network shares saved
 [[ -n "${PREVIEW_SMB_SHARES:-}" ]] && cp "$PREVIEW_SMB_SHARES" "$b/data/network_shares.json"
-python3 -I - "$b/data" "$1" "$port" "${4:-tr}" "${5:-blue}" <<'PY'
+python3 -I - "$b/data" "$1" "$port" "${4:-tr}" "${5:-blue}" "$here" <<'PY'
 import json, sys, os
 d, kind, port, lang, accent = sys.argv[1:6]
 base = f'http://127.0.0.1:{port}'
@@ -65,11 +65,23 @@ if not os.path.exists(f):
                'profiles': [] if kind == 'account' else [x, a, s] + extra}, open(f, 'w'))
 f = os.path.join(d, 'settings.json')
 if not os.path.exists(f):
-    json.dump({'version': 2, 'language': lang, 'accentColor': accent, 'audioLanguage': 'tur', 'subtitleLanguage': 'tur',
+    looks = ('v7', 'black', 'cover', 'midnight', 'aurora', 'ember', 'cinema', 'neon', 'dusk', 'graphite')   # the accent's place takes a theme's name too
+    json.dump({'version': 2, 'language': lang, **({'theme': accent, 'themeAccent': True} if accent in looks else {'accentColor': accent}),
+               'audioLanguage': 'tur', 'subtitleLanguage': 'tur',
                'subtitleMode': 'auto',   # NATIVE6: torrentDht is no longer read (no torrent is opened here)
                **({'motionSmoothing': 0, 'pictureRestoration': 0}
                                           if os.environ.get('PREVIEW_NO_ENHANCE') == '1' else {})}, open(f, 'w'))
 f = os.path.join(d, 'history.json')
+if os.environ.get('PREVIEW_R2') and not os.path.exists(f):   # the design's own sample titles (r2_content.py)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('r2_content', os.path.join(sys.argv[6], 'r2_content.py'))
+    r2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(r2)
+    h, fav = r2.library(base, kind == 'xtream')
+    who = 'p1' if kind == 'xtream' else 'p2'
+    json.dump({'version': 2, 'profiles': {who: h}}, open(f, 'w'))
+    json.dump({'version': 1, 'profiles': {who: fav}}, open(os.path.join(d, 'favorites.json'), 'w'))
+    r2.downloads(base, os.path.join(d, 'downloads'), who)
 if not os.path.exists(f):
     T = ['Charge', 'Sprite Fright', 'Sintel: Ejderhanın İzinde', 'Sintel', 'Cosmos Laundromat', 'Big Buck Bunny', 'Cosmos Laundromat: First Cycle', 'Metropolis']
     if os.environ.get('PREVIEW_DEMO_NAMES') == 'en':
@@ -112,7 +124,7 @@ trap 'kill $srv $seed $account $approver 2>/dev/null || true' EXIT
 sleep 0.7
 if [[ "$1" == account ]]; then
     python3 -I - "$b" "$port" <<'PY'
-import json, sys, urllib.request
+import json, os, sys, urllib.request
 b, port = sys.argv[1:3]
 base = f'http://127.0.0.1:{port}'
 def manifest(w):
@@ -134,6 +146,10 @@ library = [item('pvm1', 'movie', 'Sprite Fright', 1500000, 7140000, 'pvm1', mtim
            item('pvs2', 'series', 'Sintel', 900000, 2700000, 'pvs2:1:2', mtime='2026-12-09T20:30:00Z'),
            item('pvm4', 'movie', 'Cosmos Laundromat', 2400000, 7140000, 'pvm4', removed=True),
            item('pvm6', 'movie', 'Big Buck Bunny', 0, 0, None), item('pvm8', 'movie', 'Metropolis', 0, 0, None)]
+if os.environ.get('PREVIEW_NAMELESS') == '1':   # 1.2.0: favorites sent without name and poster (found by search), in no list
+    for i in ('pvs13', 'pvs14', 'pvm15'):
+        library.append(item(i, 'movie' if i[2] == 'm' else 'series', '', 0, 0, None))
+        library[-1]['poster'] = ''
 json.dump(addons, open(f'{b}/stremio-addons.json', 'w'))
 json.dump(library, open(f'{b}/stremio-library.json', 'w'))
 PY

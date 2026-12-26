@@ -25,22 +25,15 @@ namespace palette {
     // NG22: the same steps on a near-black, obsidian page (#07080A): every base level a few steps darker, the
     // focused and raised ones least (they keep their contrast to what is around them); accents and text unchanged.
     constexpr Rgba BACKGROUND = rgb(7, 8, 10);               // the page, #07080A (NG22: obsidian; NG16-FIX1 #0E0F12)
-    constexpr Rgba BACKGROUND_SECONDARY = rgb(4, 5, 7);       // bands, the bottom of long pages
     constexpr Rgba SURFACE = rgb(16, 17, 20);                // panels, boxed tabs at rest
     constexpr Rgba CARD = rgb(19, 20, 23);                   // tiles, cards
     constexpr Rgba SURFACE_ELEVATED = rgb(25, 26, 30);       // secondary buttons, chips, keys
     constexpr Rgba CARD_HOVER = rgb(43, 44, 50);             // focused card / field (with the accent ring)
     constexpr Rgba LOGO_TILE = rgb(50, 52, 58);              // behind channel logos (dark logos stay readable)
     constexpr Rgba DIVIDER = rgb(33, 34, 37);                // hairlines: under the navigation, above the hints
-    constexpr Rgba DIVIDER_SOFT = rgb(22, 23, 26);           // 1 px separators between list rows on the background
-    constexpr Rgba CONTROL_EDGE = rgb(31, 32, 37);           // the 1 px edge of a boxed control at rest
     constexpr Rgba PANEL = rgb(11, 12, 15, 246);             // side panels (Options, keyboard)
-    constexpr Rgba GLASS = rgb(14, 16, 19, 238);             // popovers over video and pages: light glass, no blur
     // the raised neutral surface of a focused row / cell, before its faint accent tint (see Accent::focus)
     constexpr Rgba FOCUS_NEUTRAL = rgb(34, 34, 38);
-    // the primary action: a warm off-white button with dark text (focused: the accent ring around it)
-    constexpr Rgba LIGHT = rgb(230, 225, 222);
-    constexpr Rgba LIGHT_FOCUS = rgb(242, 238, 235);
 
     // ---------------------------------------------------------------- text
     constexpr Rgba TEXT_STRONG = rgb(255, 255, 255);         // focused text, text on dark accents
@@ -80,7 +73,9 @@ namespace palette {
             {"purple", "appearance.accent.purple", rgb(160, 120, 255), rgb(196, 172, 255), rgb(43, 40, 52), rgb(40, 38, 48), D, rgb(228, 170, 255)},
             {"magenta", "appearance.accent.magenta", rgb(232, 90, 170), rgb(255, 150, 210), rgb(48, 38, 47), rgb(43, 37, 44), D, rgb(255, 158, 232)},
             {"red", "appearance.accent.red", rgb(240, 84, 84), rgb(255, 140, 138), rgb(48, 38, 42), rgb(43, 36, 40), D, rgb(255, 140, 146)},
-            {"orange", "appearance.accent.orange", rgb(255, 146, 52), rgb(255, 184, 112), rgb(49, 42, 40), rgb(44, 39, 39), D, rgb(255, 218, 110)}};
+            {"orange", "appearance.accent.orange", rgb(255, 146, 52), rgb(255, 184, 112), rgb(49, 42, 40), rgb(44, 39, 39), D, rgb(255, 218, 110)}
+#include "../ui2/accent_ice.inc"
+    };
 
     constexpr int ACCENT_COUNT = (int) (sizeof(ACCENTS) / sizeof(ACCENTS[0]));
     constexpr int DEFAULT_ACCENT = 0;            // V7 White (NG16-FIX1)
@@ -106,7 +101,8 @@ namespace palette {
 
     // ---------------------------------------------------------------- overlays
     constexpr Rgba OVERLAY = rgb(4, 5, 7, 228);             // playback HUD bars over video (neutral black)
-    constexpr Rgba OVERLAY_PANEL = rgb(8, 9, 11, 236);     // playback panels / badges over video
+    constexpr Rgba PLATE = rgb(238, 239, 242);            // the focused button, key, marks (one white with the ring)
+    constexpr Rgba KEY_NAME = rgb(38, 39, 44);             // L1, R2, OPTIONS in the hints
     constexpr Rgba SCRIM = rgb(0, 0, 0, 190);                // behind modal dialogs
     constexpr Rgba VIDEO_BACKGROUND = rgb(0, 0, 0);
     // NG16-FIX1: the subtitle preview's still "video" (Settings > Subtitles): a dusk sky over a dark ground
@@ -120,12 +116,6 @@ namespace palette {
     constexpr Rgba SCROLL_THUMB_IDLE = rgb(255, 255, 255, 44);
     constexpr Rgba SWITCH_OFF = rgb(60, 65, 74);
     constexpr Rgba SWITCH_KNOB_OFF = rgb(192, 197, 206);
-    // backdrop artwork is drawn under these: it stays a dark, quiet presence behind the text (neutral: the
-    // artwork's own colours are kept, only darker)
-    constexpr Rgba BACKDROP_TINT = rgb(150, 150, 152);      // texture modulation: dims the image itself
-    constexpr Rgba BACKDROP_SHADE = rgb(7, 8, 10, 160);       // uniform shade over the whole image
-    // texture modulation of artwork that is not focused (posters, cards): the focused one is drawn at 100 %
-    constexpr Rgba ARTWORK_DIM = rgb(206, 209, 216);
 
     // DualShock symbol colours (the shapes are drawn, the UI font has no PlayStation glyphs)
     constexpr Rgba PAD_CROSS = rgb(125, 170, 240);

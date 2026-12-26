@@ -13,7 +13,17 @@
 #include <sys/stat.h>
 
 #include "app/app.h"
+#include "platform/clock.h"
 #include "platform/log.h"
+#include <chrono>
+
+// every call of clockx::monotonic() comes here first (the preview's linker: --wrap): "slow" shows movements frame by frame
+static double (*previewClock)(double) = nullptr;
+extern "C" double __real__ZN6clockx9monotonicEv();
+extern "C" double __wrap__ZN6clockx9monotonicEv() {
+    const double s = __real__ZN6clockx9monotonicEv();
+    return previewClock != nullptr ? previewClock(s) : s;
+}
 #include "platform/startup_state.h"
 
 namespace {
@@ -36,6 +46,19 @@ namespace {
         for (auto &b: B) if (n == b.n) return b.b;
         fprintf(stderr, "unknown button %s\n", n.c_str());
         exit(2);
+    }
+
+    int burst = 0;
+    double slowBy = 1, slowFrom = 0, slowAt = 0;      // app time slowAt at real time slowFrom
+
+    double slowClock(double real) { return slowAt + (real - slowFrom) / slowBy; }
+
+    void slower(double times) {
+        const double real = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        slowAt = slowBy == 1 && slowFrom == 0 ? real : slowClock(real);
+        slowFrom = real;
+        slowBy = times < 1 ? 1 : times;
+        previewClock = slowClock;
     }
 
     void shot(const std::string &name) {
@@ -71,8 +94,26 @@ namespace {
 #ifdef PS4IPTV_CONSOLE_TEST
             if (s.arg == "console-test") app->push(screens::makeConsoleTest(*app));
 #endif
+#ifdef PS4IPTV_ENGINEERING
+            if (s.arg == "ui-measure") app->startInterfaceMeasurement();
+#endif
             if (s.arg == "settings") app->push(screens::makeSettings(*app));
             if (s.arg == "downloads") app->push(screens::makeDownloads(*app));
+            if (s.arg == "favorites") app->push(screens::makeFavorites(*app));
+            if (s.arg == "local") app->push(screens::makeLocalMedia(*app));
+            if (s.arg == "profiles") app->push(screens::makeProfiles(*app));
+            if (s.arg == "connect" && app->profiles().active()) app->replaceAll(screens::makeConnect(*app, *app->profiles().active()));
+            if (s.arg == "connect-refused" && app->profiles().active()) {
+                iptv::Profile p = *app->profiles().active();
+                p.id = "refused";
+                p.server = "http://127.0.0.1:9";      // nothing listens there: the failure and its buttons
+                app->replaceAll(screens::makeConnect(*app, p));
+            }
+            if (s.arg == "add-source") app->push(screens::makeSourceChooser(*app));
+            if (s.arg == "onboarding") app->push(screens::makeOnboarding(*app));
+            if (s.arg == "switcher") app->push(screens::makeSourceSwitcher(*app));
+            if (s.arg == "playlists") app->push(screens::makeMyPlaylists(*app));
+            if (s.arg == "search") app->push(screens::makeSearch(*app));
             if (s.arg == "stremio") screens::openStremio(*app);   // NG27-FIX1: the source chooser's Stremio card
             done = true;
         } else if (s.cmd == "where") {   // NEXT1-FIX1: the top screen, printed (never fails)
@@ -90,6 +131,13 @@ namespace {
             printf("reached %s\n", actual);
             fflush(stdout);
             done = true;
+        } else if (s.cmd == "slow") {   // slow <times>: the app's clock runs that much slower from now (1: as usual)
+            slower(atof(s.arg.c_str()));
+            done = true;
+        } else if (s.cmd == "burst") {   // burst <name> <pictures>: one picture after another (with slow: a movement)
+            shot(s.arg + "-" + std::to_string(++burst));
+            done = burst >= (s.n > 0 ? (int) s.n : 8);
+            burst = done ? 0 : burst;
         } else if (s.cmd == "shot") {
             shot(s.arg);
             done = true;
@@ -107,6 +155,10 @@ void v7_preview_next() __attribute__((weak));
 
 extern "C" void v7_preview_swap(SDL_Window *w) {
     if (app != nullptr) step();
+    static int early = 0;
+    if (app == nullptr && getenv("PREVIEW_BOOT") != nullptr) {   // the loading screen, frame by frame (no script runs yet)
+        shot("boot-" + std::to_string(++early));
+    }
     if (v7_preview_next) v7_preview_next();
     SDL_GL_SwapWindow(w);
     SDL_Delay(8);

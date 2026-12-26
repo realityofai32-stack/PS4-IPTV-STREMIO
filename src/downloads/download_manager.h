@@ -72,6 +72,15 @@ namespace dl {
         int64_t total = -1;    // the file's size (-1 before the torrent's details are known)
     };
 
+    // 1.2.0: an add-on's direct link, asked for when a transfer of an Item::link starts (app/link_desk.h). In memory only
+    struct Link {
+        bool ok = false;
+        bool gone = false;      // !ok: the add-ons answered, and none has that stream any more
+        std::string url;
+        std::string userAgent;
+        std::vector<std::string> headers;
+    };
+
     struct ManagerConfig {
         std::string root;                                   // the downloads directory ("<data>/downloads/")
         Transport *transport = nullptr;
@@ -80,6 +89,7 @@ namespace dl {
         std::function<int64_t(const std::string &)> freeSpace;   // bytes free at a path, -1 unknown
         // authenticated URL of a movie / episode (built only when its transfer starts)
         std::function<std::string(const Credentials &, Kind, const std::string &id, const std::string &ext)> buildUrl;
+        std::function<Link(const Item &, const std::shared_ptr<std::atomic<bool>> &cancel)> resolveLink;
         RetryPolicy retry;
         int64_t syncEvery = 32ll * 1024 * 1024;
         double syncInterval = 15;                           // seconds: flush at least this often while data arrives

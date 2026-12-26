@@ -5,43 +5,31 @@
 #include "common.h"
 #include "../core/format.h"
 
+#include "../ui2/channel_guide.h"
+#include "../ui2/parts.h"
+
 using namespace c2d;
 using namespace iptv;
 
 namespace {
 
     // tabs like Downloads, posters like the catalogs (8 columns at the full content width, two rows)
-    namespace C = layout::catalog;
-    const float TABS_Y = layout::downloads::TABS_Y;
-    const float TOP = 278;   // under the tabs
-    const float CONTENT_H = layout::CONTENT_BOTTOM - TOP;
-    const int GRID_COLUMNS = 8;
     const char *TAB_KEYS[] = {"favorites.tab_channels", "home.movies", "home.series"};
+
+    ImageKind posterKind() {
+        return ImageKind::PosterGrid;
+    }
 
     class FavoritesScreen : public Screen {
     public:
         int navSection() const override { return (int) screens::Section::Favorites; }   // NEXT1-FIX1
+        bool atLeftEdge() const override { return tab == 0 || vodItems.empty() || grid->selected() % ui2::catalog::COLUMNS == 0; }
         explicit FavoritesScreen(App &a) : Screen(a), listAdapter(this), gridAdapter(this) {
             tabs = app.session().profile.isPlaylist() ? 1 : 3;
             liveGen = app.session().liveGeneration;
             ui::background(this);
             screens::header(this, tr("home.favorites"), "", screens::Section::Favorites);
-            tabLayer = new RectangleShape(FloatRect(theme::SAFE_X, TABS_Y, 1200, layout::downloads::TAB_H));
-            tabLayer->setFillColor(theme::none());
-            add(tabLayer);
-            channels = new ui::ListView(FloatRect(theme::SAFE_X, TOP, theme::CONTENT_W, CONTENT_H), 80, 2, &listAdapter);
-            add(channels);
-            grid = new ui::GridView(FloatRect(theme::SAFE_X, TOP, theme::CONTENT_W, C::GRID_H), C::POSTER_W, C::CELL_H,
-                                    GRID_COLUMNS, C::ROWS, &gridAdapter);
-            add(grid);
-            empty = new ui::EmptyState(FloatRect(theme::SAFE_X, TOP, theme::CONTENT_W, 480));
-            add(empty);
-            screens::hintBar(this, {{A::Confirm, tr("common.open")}, {A::Page, tr("favorites.type")},
-                                    {A::Remove, tr("common.remove")}, {A::Tabs, tr("nav.sections")},
-                                    {A::Back, tr("common.back")}});
-            app.vod().openMovies(app.session().profile);
-            app.vod().openSeries(app.session().profile);
-            rebuild();
+            build();
         }
 
         const char *name() const override { return "favorites"; }
@@ -61,13 +49,26 @@ namespace {
             app.images().want(std::vector<ImageRequest>());
         }
 
-        void tick(double) override {
+        void tick(double now) override {
+            (void) now;
             if (app.vod().generation() != vodGen || app.images().generation() != imageGen
                 || app.session().liveGeneration != liveGen) {
                 liveGen = app.session().liveGeneration;
                 imageGen = app.images().generation();
                 rebuild();
                 redraw();
+            }
+            // as Live TV: the guide of the channel the focus rests on
+            if (tab == 0 && !liveItems.empty()) {
+                const LiveChannel &c = app.session().live.channels()[(size_t) liveItems[(size_t) channels->selected()]];
+                if (now - restsSince >= GUIDE_REST && (guideFor != c.id || now >= guideAgain)) {
+                    guideFor = c.id;
+                    guideAgain = now + 1;
+                    ui2::askGuide(app, c);
+                }
+                if (pane->tick(now)) {
+                    redraw();
+                }
             }
         }
 
@@ -77,6 +78,9 @@ namespace {
                 case PadButton::R2: {
                     // NEXT2 §5: the type tabs (L1 / R1 are the navigation's, App::switchSection); the ends stop
                     int t = tab + (e.button == PadButton::L2 ? -1 : 1);
+                    if (t < firstTab) {
+                        return;
+                    }
                     if (!e.repeat && t >= 0 && t < tabs) {
                         tab = t;
                         rebuild();
@@ -90,19 +94,12 @@ namespace {
                 case PadButton::Right: {
                     int dx = e.button == PadButton::Left ? -1 : e.button == PadButton::Right ? 1 : 0;
                     int dy = e.button == PadButton::Up ? -1 : e.button == PadButton::Down ? 1 : 0;
+                    // the tabs are L2 / R2's; Left at the edge opens the menu
                     if (tab == 0) {
-                        if (dy != 0) {
-                            channels->moveSelection(dy);
-                        } else if (dx > 0 && !e.repeat && tabs > 1) {
-                            tab = 1;
-                            rebuild();
-                        }
-                    } else if (!grid->navigate(dx, dy) && dx != 0 && !e.repeat) {
-                        int t = tab + dx;
-                        if (t >= 0 && t < tabs) {
-                            tab = t;
-                            rebuild();
-                        }
+                        channels->moveSelection(dy);
+                        showChannel();
+                    } else {
+                        grid->navigate(dx, dy);
                     }
                     requestImages();
                     return;
@@ -132,16 +129,14 @@ namespace {
 
         C2DObject *createRow(float w, float h) {
             ChannelRow r;
-            r.bg = new ui::RowFrame(w, h, 16);
-            r.logo = new ui::LogoView(FloatRect(16, (h - 56) / 2, 96, 56), 22, 4, 1.25f);
-            r.logo->setCornersRadius(theme::RADIUS_SMALL);
+            r.bg = new ui::RowFrame(w, h);
+            r.number = ui::label(r.bg, "", theme::LABEL, 40, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::Regular, theme::textMuted());
+            r.logo = new ui::LogoView(FloatRect(108, (h - 60) / 2, 104, 60), 24, 6, 1.25f);
             r.bg->add(r.logo);
-            r.name = ui::label(r.bg, "", theme::BODY, 144, ui::Label::centerOffset(theme::BODY, h));
-            r.name->setMaxWidth(w - 144 - 500);
-            r.meta = ui::label(r.bg, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::Regular,
-                               theme::textSecondary());
-            r.meta->setAlign(ui::Align::Right, w - 24);
-            r.meta->setMaxWidth(440);
+            r.name = ui::label(r.bg, "", theme::BODY, 236, 0, ui::Weight::SemiBold);
+            r.name->setMaxWidth(w - 236 - 40);
+            r.meta = ui::label(r.bg, "", theme::LABEL, 236, 46, ui::Weight::Regular, theme::textSecondary());
+            r.meta->setMaxWidth(w - 236 - 40);
             rows.push_back(r);
             return r.bg;
         }
@@ -156,6 +151,9 @@ namespace {
                 r.logo->set(c.name, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
                 r.name->setText(c.name);
                 r.meta->setText(categoryName(c.categoryId));
+                ui2::logoGround(r.logo, img);
+                r.number->setText(c.num > 0 ? std::to_string(c.num) : "");
+                r.name->setPosition(236, r.meta->getText().empty() ? ui::Label::centerOffset(theme::BODY, ui2::favorites::ROW) : 9);
                 r.bg->setState(focused);
                 r.name->setColor(focused ? theme::textStrong() : theme::textPrimary());
             }
@@ -164,15 +162,10 @@ namespace {
         // ------------------------------------------------------------------ poster cells
         C2DObject *createCell(float w, float h) {
             Cell c;
-            c.root = new RectangleShape(FloatRect(0, 0, w, h));
-            c.root->setFillColor(theme::none());
-            c.poster = new ui::PosterView(FloatRect(0, 0, w, C::POSTER_H), theme::LABEL);
-            c.poster->setCornersRadius(theme::RADIUS);
-            c.poster->setFocusScale(C::POSTER_FOCUS_SCALE);
-            c.root->add(c.poster);
-            c.title = ui::label(c.root, "", theme::LABEL, 0, C::POSTER_H + C::TITLE_GAP, ui::Weight::Regular,
-                                theme::textMuted());
-            c.title->setAlign(ui::Align::Center, w);
+            const float ph = ui2::catalog::POSTER_H;
+            c.root = ui::box(nullptr, FloatRect(0, 0, w, h), theme::none(), 0);
+            c.tile = new ui2::Tile(c.root, FloatRect(0, 0, w, ph));
+            c.title = ui::label(c.root, "", theme::LABEL, 0, ph + 11);
             c.title->setMaxWidth(w);
             cells.push_back(c);
             return c.root;
@@ -185,19 +178,49 @@ namespace {
                 if (c.root != obj) {
                     continue;
                 }
-                std::shared_ptr<ImageSet> img = app.images().get(ImageKind::Poster, image);
-                c.poster->set(title, img ? img->at(0).texture : nullptr, img ? img->at(0).size : Vector2i());
-                c.poster->setProgress(0);
-                c.poster->setWatched(false);
-                c.poster->setFocused(focused);
-                c.poster->setDimmed(!focused);
+                c.tile->set(title, app.images().get(ImageKind::PosterGrid, image));
+                c.tile->setDim(!focused);
                 c.title->setText(title);
-                c.title->setColor(focused ? theme::textStrong() : theme::textMuted());
-                c.title->setWeight(focused ? ui::Weight::SemiBold : ui::Weight::Regular);
+                c.title->setColor(focused ? theme::textStrong() : theme::textSecondary());
             }
         }
 
     private:
+        void build() {
+            namespace F = ui2::favorites;
+            namespace G = ui2::catalog;
+            const float x = ui2::header::X;
+            tabsLine = new ui2::Tabs(this, x, ui2::TABS_Y);
+            channels = new ui::ListView(FloatRect(x, F::Y, F::LIST_W, F::LIST_H), F::ROW, F::ROW_GAP, &listAdapter);
+            add(channels);
+            grid = new ui::GridView(FloatRect(x, F::Y, G::GRID_W, G::GRID_H), G::POSTER_W, G::CELL_H, G::COLUMNS, G::ROWS, &gridAdapter);
+            add(grid);
+            grid->setRing(new ui2::Ring(grid), G::POSTER_W, G::POSTER_H);
+            pane = new ui2::ChannelPane(this, app);
+            pane->setPosition(ui2::live::STAGE_X, F::Y);
+            empty = new ui::EmptyState(FloatRect(x, 360, ui2::header::W, 300));
+            empty->setIcon(ui::Pict::Star);
+            add(empty);
+            hints = screens::hintBar(this, {});
+            app.vod().openMovies(app.session().profile);
+            app.vod().openSeries(app.session().profile);
+            if (!app.session().profile.hasLive() && tabs > 1) {
+                firstTab = tab = 1;          // a source without Live TV has no channels
+            }
+            rebuild();
+        }
+        static constexpr double GUIDE_REST = 0.5;       // as Live TV
+        ui2::ChannelPane *pane = nullptr;
+        double restsSince = 0, guideAgain = 0;
+        std::string guideFor, shownId;
+
+        void showChannel() {
+            const LiveChannel *c = tab == 0 && !liveItems.empty() ? &app.session().live.channels()[(size_t) liveItems[(size_t) channels->selected()]] : nullptr;
+            pane->set(c, c ? categoryName(c->categoryId) : "");
+            const std::string id = c ? c->id : "";
+            restsSince = id != shownId ? app.now() : restsSince;
+            shownId = id;
+        }
         struct ListAdapter : ui::ListView::Adapter {
             explicit ListAdapter(FavoritesScreen *s) : screen(s) {}
 
@@ -229,12 +252,13 @@ namespace {
             ui::LogoView *logo;
             ui::Label *name;
             ui::Label *meta;
+            ui::Label *number = nullptr;
         };
 
         struct Cell {
             RectangleShape *root;
-            ui::PosterView *poster;
             ui::Label *title;
+            ui2::Tile *tile = nullptr;
         };
 
         std::string categoryName(const std::string &id) const {
@@ -264,20 +288,20 @@ namespace {
             } else {
                 vodItems.clear();
             }
+            // the number of a loaded list's favorites is the number shown (a title its source no longer has is not)
             size_t counts[3] = {liveItems.size(), app.library().favorites(ContentType::Movie).size(),
                                 app.library().favorites(ContentType::Series).size()};
-            for (auto *c: tabLayer->getChilds()) {
-                tabLayer->remove(c);
-                delete c;
+            if (app.vod().movieStatus().status == CatalogStatus::Ready) {
+                counts[1] = app.vod().movies().favorites(app.library().favorites(ContentType::Movie)).size();
             }
-            float x = -ui::Chip::PAD;   // the first tab's text starts at the margin
-            for (int t = 0; t < tabs; t++) {
-                auto *chip = new ui::Chip(tr(TAB_KEYS[t]) + "  " + std::to_string(counts[t]), x, 0, 0,
-                                          layout::downloads::TAB_H);
-                chip->setState(t == tab, false);
-                tabLayer->add(chip);
-                x += chip->width() + 12;
+            if (app.vod().seriesStatus().status == CatalogStatus::Ready) {
+                counts[2] = app.vod().series().favorites(app.library().favorites(ContentType::Series)).size();
             }
+            std::vector<ui2::Tabs::Tab> line;
+            for (int t = firstTab; t < tabs; t++) {
+                line.push_back({tr(TAB_KEYS[t]), std::to_string(counts[t]), counts[t] == 0});
+            }
+            tabsLine->set(line, tab - firstTab);
             channels->setVisibility(tab == 0 ? Visibility::Visible : Visibility::Hidden);
             grid->setVisibility(tab != 0 ? Visibility::Visible : Visibility::Hidden);
             channels->reload();
@@ -295,6 +319,13 @@ namespace {
             } else {
                 empty->set("", "");
             }
+            screens::Hints h;
+            if (count() > 0) {
+                h = {{A::Confirm, tr("common.open")}, {A::Remove, tr("common.remove")}};
+            }
+            h.push_back({A::Back, tr("common.back")});
+            hints->setHints(h);
+            showChannel();
             requestImages();
         }
 
@@ -313,7 +344,7 @@ namespace {
                 for (int i = first; i < first + grid->cellCount() && i < (int) vodItems.size(); i++) {
                     std::string title, image;
                     itemInfo(i, title, image);
-                    req.push_back({ImageKind::Poster, image});
+                    req.push_back({posterKind(), image});
                 }
             }
             app.images().want(req);
@@ -344,12 +375,14 @@ namespace {
                                              app.session().live.channels()[(size_t) liveItems[(size_t) channels->selected()]].id);
             } else {
                 int i = vodItems[(size_t) grid->selected()];
+                std::string title, image;
+                itemInfo(grid->selected(), title, image);
                 if (tab == 1) {
                     const std::string id = app.vod().movies().items()[(size_t) i].streamId;
-                    app.favoriteChanged(ContentType::Movie, id, app.library().toggleFavorite(ContentType::Movie, id));
+                    app.favoriteChanged(ContentType::Movie, id, app.library().toggleFavorite(ContentType::Movie, id), title, image);
                 } else {
                     const std::string id = app.vod().series().items()[(size_t) i].seriesId;
-                    app.favoriteChanged(ContentType::Series, id, app.library().toggleFavorite(ContentType::Series, id));
+                    app.favoriteChanged(ContentType::Series, id, app.library().toggleFavorite(ContentType::Series, id), title, image);
                 }
             }
             app.saveLibrary();
@@ -357,9 +390,11 @@ namespace {
             rebuild();
         }
 
+        ui2::Tabs *tabsLine = nullptr;
+        ui::HintBar *hints = nullptr;
+        int firstTab = 0;
         ListAdapter listAdapter;
         GridAdapter gridAdapter;
-        RectangleShape *tabLayer;
         ui::ListView *channels;
         ui::GridView *grid;
         ui::EmptyState *empty;

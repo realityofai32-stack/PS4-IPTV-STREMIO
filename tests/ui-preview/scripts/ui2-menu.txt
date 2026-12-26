@@ -1,0 +1,44 @@
+# (session.sh sources): the side menu: a held R1 walks its highlight and opens where it is let go; the source
+# entry is the last place (it only waits there, Cross opens the source selector); Left at a page's edge opens the menu
+wait 8
+expect home
+down r1
+wait 0.9
+shot 01-walk
+up r1
+wait 2
+where after-the-walk
+shot 02-opened
+down r1
+wait 3
+up r1
+wait 0.8
+shot 03-source-waits
+press x 1
+wait 1.5
+where source-selector
+shot 04-source-selector
+press o 1
+wait 1
+expect home
+press left 1
+wait 0.5
+press down 2
+wait 0.4
+press x 1
+wait 3
+where from-the-menu
+shot 05-from-the-menu
+press left 1
+wait 0.5
+press l1 1
+wait 2
+where l1-in-the-menu
+press left 1
+wait 0.4
+shot 06-menu
+press right 1
+wait 0.5
+press o 1
+wait 1
+quit

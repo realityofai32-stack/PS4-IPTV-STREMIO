@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "source_info.h"
+#include "stream_texts.h"
 #include "../i18n/i18n.h"
 #include "../player/tracks.h"
 
@@ -148,7 +149,7 @@ namespace sourceinfo {
         bool recommended4k = false;
         if (!ranked.empty() && ranked[0] < options.size()) {
             const sources::StreamOption &o = options[ranked[0]];
-            const quality::Advertised a = quality::parse(o.name, o.description, o.filename);
+            const quality::Advertised a = streamtexts::parse(o.name, o.description, o.filename);
             const quality::Fit fit = quality::ps4Fit(a, mbps(o));
             if (a.height > 0 && (fit == quality::Fit::Good || fit == quality::Fit::Demanding)) {
                 recommendedAt = ranked[0];
@@ -160,7 +161,7 @@ namespace sourceinfo {
                 continue;
             }
             const sources::StreamOption &o = options[i];
-            const quality::Advertised a = quality::parse(o.name, o.description, o.filename);
+            const quality::Advertised a = streamtexts::parse(o.name, o.description, o.filename);
             if (a.height >= 2160 && quality::ps4Fit(a, mbps(o)) != quality::Fit::Unsupported) {
                 best4kAt = i;
                 break;
@@ -186,7 +187,7 @@ namespace sourceinfo {
     Info describe(const sources::StreamOption &o, const streamchoice::Context &c, const quality::Verified *measured,
                   bool withAddon) {
         Info info;
-        const quality::Advertised a = quality::parse(o.name, o.description, o.filename);
+        const quality::Advertised a = streamtexts::parse(o.name, o.description, o.filename);
         const streamfacts::Check *check = nullptr;
         if (c.checks != nullptr) {
             auto it = c.checks->find(o.url);
@@ -366,21 +367,6 @@ namespace sourceinfo {
 
     // ---------------------------------------------------------------- NEXT2 §6: rows and the details panel
 
-    std::string levelText(Level level) {
-        switch (level) {
-            case Level::Measured:
-                return tr("source.lv.measured");
-            case Level::Checked:
-                return tr("source.lv.checked");
-            case Level::Stated:
-                return tr("source.lv.stated");
-            case Level::Estimated:
-                return tr("source.lv.estimated");
-            default:
-                return "";
-        }
-    }
-
     namespace {
         const streamfacts::Check *checkOf(const sources::StreamOption &o, const streamchoice::Context &c) {
             if (c.checks == nullptr) {
@@ -494,7 +480,7 @@ namespace sourceinfo {
     Row rowOf(const sources::StreamOption &o, const streamchoice::Context &c, const quality::Verified *measured,
               bool withAddon, Badge badge) {
         Row r;
-        const quality::Advertised a = quality::parse(o.name, o.description, o.filename);
+        const quality::Advertised a = streamtexts::parse(o.name, o.description, o.filename);
         const streamfacts::Check *check = checkOf(o, c);
         const Picture pic = pictureOf(o, a, check, measured);
         r.picture = pic.brief.empty() ? tr("source.quality_unknown") : pic.brief;
@@ -530,7 +516,7 @@ namespace sourceinfo {
     Details detailsOf(const sources::StreamOption &o, const streamchoice::Context &c, const quality::Verified *measured,
                       const Evidence &e) {
         Details d;
-        const quality::Advertised a = quality::parse(o.name, o.description, o.filename);
+        const quality::Advertised a = streamtexts::parse(o.name, o.description, o.filename);
         const streamfacts::Check *check = checkOf(o, c);
         const std::string notStated = tr("source.not_stated");
         auto field = [&](const char *labelKey, const std::string &value, Level level, bool warning = false,

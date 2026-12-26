@@ -177,8 +177,9 @@ namespace bench {
         // NG22 (thin-line rule judged on shape in light pairs): 31.82 dB, grid -0.27; NG18-FIX5's pixels 18d0be856c5e1dae
         // NATIVE5 (Selection, then its dealias step for repeating patterns): 32.57 dB, grid -0.27 (Selection alone 32.63,
         // pixels fa0c50b6279dc18d); NG22's pixels cde8b4d75f4b513c
+        // UI3A (repeating shapes, motion.cpp settleRepeats): 32.61 dB, grid -0.27; NATIVE5's pixels 36c92f4986520144
         constexpr QualityCase QUALITY_CASES[] = {
-                {media::FILM, 30, enhance::PLAYBACK_QUALITY, 31.67, -0.10, 0x36c92f4986520144ull},
+                {media::FILM, 30, enhance::PLAYBACK_QUALITY, 31.67, -0.10, 0x1f9857b654343c52ull},
         };
         constexpr int QUALITY_PICTURES = 9;   // 4 drawn between real ones
     }
@@ -253,10 +254,14 @@ namespace bench {
         // NATIVE5 (Selection and its dealias step, the floors kept): 32.98 / 31.22 / 28.25 dB, +11.29 / +8.46 / +6.01 dB,
         // 0.36 / 0.63 / 0.81 % broken, detail 0.941 / 0.935 / 0.961; Selection alone 28.29 dB at 10 s, pixels 5b70f263 /
         // d6eab616 / 8fdb9ea3; NG22's pixels 5508f1aa / d9a3ca49 / e9a30dea.
+        // UI3A (repeating shapes): 33.00 / 31.22 / 28.30 dB, 0.35 / 0.63 / 0.80 % broken; NATIVE5's pixels 864c6677 /
+        // f33f55ed / c3ea1feb.
+        // UI5A (loose blocks mended, look-alikes far away given up; the floors kept): 32.98 / 31.24 / 28.30 dB, 0.36 / 0.64 /
+        // 0.80 % broken; UI3A's pixels f91f08ef / 8ae7ffcc / 59e0392e. Why: real film scenes (tests/v7-film) show fewer faults.
         constexpr ReferenceCase REFERENCE_CASES[] = {
-                {2.0, 31.77, 5, 0.015, 0.88, 30, 0x864c6677fe908ceeull},
-                {5.0, 30.76, 5, 0.015, 0.88, 30, 0xf33f55edc6cd9ba6ull},
-                {10.0, 27.81, 5, 0.015, 0.88, 30, 0xc3ea1febe668809cull},
+                {2.0, 31.77, 5, 0.015, 0.88, 30, 0xddced7355dcfaac4ull},
+                {5.0, 30.76, 5, 0.015, 0.88, 30, 0xf690d7517fa11614ull},
+                {10.0, 27.81, 5, 0.015, 0.88, 30, 0x95ac6450a179288eull},
         };
         constexpr int REFERENCE_PICTURES = 17;               // 8 drawn between real ones
         constexpr int CAPTION_FROM = 1080 - 140, CAPTION_TO = 1080 - 50;   // the caption that never moves
@@ -330,10 +335,11 @@ namespace bench {
         // whitewater 21.03 dB (NG16's rules still make no picture there: their cut test runs before the choice); with
         // the dealias step. Selection alone: fa7ab283 / d3cadee4 / 49e6c1a5.
         // NG22's pixels: rain 67553e64 / 81bd9b0c, lights d7fa48bc / e9b4aea0, whitewater 718df8d1.
+        // UI3A (repeating shapes): 23.09 / 31.52 / 21.03 dB; NATIVE5's pixels e21b9a9c / 1f065dee / 0e9e70b1.
         constexpr Ng17Case NG17_CASES[] = {
-                {media::NG17_RAIN_50, 2, 0xe21b9a9c216ae186ull, 0xe21b9a9c216ae186ull},
-                {media::NG17_NEON_50, 4, 0x1f065dee10a6ff8bull, 0x1f065dee10a6ff8bull},
-                {media::NG17_WATER, 3, 0, 0x0e9e70b144db3fbcull},
+                {media::NG17_RAIN_50, 2, 0x71b4dfacac7bb47aull, 0x71b4dfacac7bb47aull},
+                {media::NG17_NEON_50, 4, 0x0c5f15297b597412ull, 0x0c5f15297b597412ull},
+                {media::NG17_WATER, 3, 0, 0x06c1d4c4cc06ee3bull},
         };
         constexpr int NG17_PICTURES = 17;   // 8 made between real ones
         constexpr double NG17_TOLERANCE = 0.2;   // dB the NG17 rules may lose against the NG16 rules on one case
@@ -562,7 +568,10 @@ namespace bench {
             why = "no less work for the processor";
         } else if (gpuWork > gpu::Painter::MOTION_TOO_SLOW * 1000) {
             why = "more GPU time than the player allows";
-        } else if (s.graphicsSearch.percentile(0.5) > gpu::Painter::MOTION_TOO_LATE * 1000) {
+        } else if (s.stats.whole.count() > 0
+                   && s.stats.whole.percentile(0.5) > gpu::Painter::MOTION_TOO_LATE * 1000) {
+            // UI9: the time the player's limit is about (painter_motion.cpp: a pair's search). graphicsSearch holds
+            // Selection's choice on the processor too since NATIVE5, which no limit of the player's counts
             why = "slower than the player allows";
         } else if (gpuWork < 0) {
             why = "the GPU's clock was not read";
@@ -732,6 +741,9 @@ namespace bench {
         if (p.askedSmooth) {
             o.text += format(", %llu made, %llu missed, %llu still pairs, %llu at cuts", p.created, p.missed,
                              p.stillPairs, p.cutRepeats);
+            if (p.different > 0) {
+                o.text += format(", %llu not made (too little in common between two pictures)", p.different);
+            }
         }
         if (p.rhythmSamples > 0) {
             o.text += format(", off rhythm %.2f %%", 100.0 * (double) p.offRhythm / (double) p.rhythmSamples);
@@ -776,6 +788,9 @@ namespace bench {
         }
         if (p.missedLastOf3 + p.missedOther > 0) {
             o.text += format(", first missed at the last of 3 %llu, elsewhere %llu", p.missedLastOf3, p.missedOther);
+        }
+        if (p.pairP50 > 0) {
+            o.text += format(", a pair ms p50 %.0f p95 %.0f (%.0f begun while the GPU drew)", p.pairP50, p.pairP95, p.aheadP50);
         }
         if (p.readyPairs >= 0) {
             o.text += format(", ready pairs %.1f", p.readyPairs);
@@ -847,6 +862,8 @@ namespace bench {
             why = "too many dropped pictures";
         } else if (p.askedSmooth && (double) p.missed > std::max(1.0, (double) p.created * MAX_MISSED)) {
             why = "the smoothing missed pictures (a source picture shown instead)";
+        } else if (p.askedSmooth && (double) p.different > std::max(1.0, (double) p.created * MAX_DIFFERENT)) {
+            why = "the smoothing gave up on too many pictures (too little in common)";
         } else if (p.rhythmSamples > 0 && (double) p.offRhythm > (double) p.rhythmSamples * MAX_OFF_RHYTHM) {
             why = "pictures were shown off their rhythm";
         } else if (p.longestGapMs > FREEZE_MS) {

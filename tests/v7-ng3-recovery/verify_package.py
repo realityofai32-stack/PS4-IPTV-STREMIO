@@ -19,6 +19,45 @@ PROG = struct.Struct("<II6Q")
 SECTION = struct.Struct("<II4QII2Q")
 
 
+# UI3A: what differs from 1.1.1 in the engines' folders, on purpose: the wait counter (UI2A), the receive buffer of lists
+# and pictures, Motion smoothing's rule for repeating shapes with the check pictures' new sums
+UI3A_ENGINE = ["src/native/native_renderer.cpp", "src/network/http.cpp", "src/player/bench/suite.cpp",
+               "src/player/enhance/motion.cpp", "src/player/enhance/motion.h"]
+# UI3B: and that rule's cost, pictures not made on purpose told from missed ones, the first live picture, the start's wait
+UI3B_ENGINE = sorted(UI3A_ENGINE + ["src/player/bench/suite.h", "src/player/enhance/pipeline.cpp", "src/player/enhance/pipeline.h",
+                                    "src/player/enhance/session.cpp", "src/player/enhance/session.h", "src/player/playback.cpp",
+                                    "src/player/playback.h"])
+# UI4A: the next made picture's vectors found while the graphics processor draws, the theme beside the accent in settings.json
+UI4A_ENGINE = sorted(UI3B_ENGINE + ["src/platform/thread_tuning.cpp", "src/platform/thread_tuning.h", "src/player/gpu/painter.cpp",
+                                    "src/player/gpu/painter.h", "src/storage/settings_store.cpp", "src/storage/settings_store.h"])
+# UI5A: Selection's repeating patterns and loose blocks and its GPU program, its room up to 1080p30, which engine made each
+# picture (pair_trace.h) and the real film's table of them (bench/film_table.*), what the internet speed setting allows
+UI5A_ENGINE = sorted(UI4A_ENGINE + ["src/network/connection.h", "src/player/bench/film_table.cpp", "src/player/bench/film_table.h",
+                                    "src/player/enhance/pair_trace.h", "src/player/enhance/select_budget.h",
+                                    "src/player/enhance/selection.cpp", "src/player/enhance/selection.h",
+                                    "src/player/gpu/painter_select.cpp", "src/player/gpu/select.cl",
+                                    "src/player/gpu/select_kernel.h", "src/player/gpu/select_layout.h"])
+# UI6A: a film's queue in time (session.*, select_budget.h: named above) and the frame pool's slots for it
+UI6A_ENGINE = sorted(UI5A_ENGINE + ["src/player/gpu/frame_pool.h"])
+# UI7A: the film found inside a faster stream (enhance/); requests made in passing give way to the stream (network/)
+UI7A_ENGINE = sorted(UI6A_ENGINE + ["src/network/http.h", "src/network/jobs.cpp", "src/network/jobs.h",
+                                    "src/player/enhance/repeats.cpp", "src/player/enhance/repeats.h"])
+# UI8A: films over HTTP(S) read by the app itself (network/film_*), the resume and the wait before the first picture
+UI8A_ENGINE = sorted(set(UI7A_ENGINE) | {"src/network/film_" + n for n in ("bridge.cpp", "bridge.h", "layout.cpp", "layout.h", "stream.cpp", "stream.h")}
+                     | {"src/network/http.cpp"} | {"src/player/" + n for n in ("buffer_policy.cpp", "buffer_policy.h", "playback.cpp",
+                                                   "playback.h", "pplay/mpv.cpp", "stability.cpp", "stability.h")})
+# UI9A: libcurl on the console's real clock; what the Validation's gpu-motion judges
+UI9A_ENGINE = sorted(set(UI8A_ENGINE) | {"src/platform/curl_clock.cpp", "src/player/bench/suite.cpp"})
+# UI10A: a video's own rhythm on the screen
+UI10A_ENGINE = sorted(set(UI9A_ENGINE) | {"src/native/" + n for n in ("screen.cpp", "screen.h", "steady.h", "video_out.cpp", "video_out.h")})
+# UI3A: what the old interface alone wrote and showed (its source sheet, playback info panel and source chip)
+OLD_LOOK = (b"sheet: quality %s", b"sheet: %zu streams, automatic order%s", b"sheet: %zu title subtitles from %zu add-ons",
+            b"detail.container\0", b"info.deinterlaced_fields\0", b"info.converted_8bit\0", b"info.output_downmix_safe\0",
+            b"info.dynamic_range\0", b"info.engineering\0", b"enhance.late_replaced\0", b"info.dropped_value_waits\0",
+            b"home.switch_source\0", b"info.realtime_slow\0", b"source.subs_verified\0", b"info.buffer_waits_title\0",
+            b"source.audio_confirmed\0", b"source.subs_stated\0", b"source.hint_details\0")
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -177,7 +216,7 @@ def main():
     # against real time (log, Stream information, Validation)
     # NEXT1 (PRIVATE engineering only, 2026-12-15): 1.0.0 (NG28FIX1K3) + EXPERIMENTAL Smart Audio Matching
     # (V7_SMART_AUDIO) with its automated Validation, SYNC1-FIX1's Local Media resume. The SYNC1 line's Smart Subtitle
-    # Sync (speech model, v7tap filter) is discontinued: archived in build/checkpoint-v7-sync1val, its markers must be
+    # Sync (speech model, v7tap filter) was removed for good: its markers must be
     # in no package any more
     # NEXT1-FIX1 (PRIVATE engineering only, 2026-12-16): NEXT1 + the owner's console findings. In src/player/ also
     # colour_plan.h (a 4K picture the graphics processor cannot halve, made smaller on the processor: "cpu fit")
@@ -216,7 +255,40 @@ def main():
     # frame pool, no processing above 1080p (the 4K setting gone), hardware decoding's three-strike rule (the user's
     # retry gone), the graphics processor's automatic check by parts, Settings simplified (removed rows and keys), the
     # Stremio account's watched episodes, account identity and newer-copy rule (docs/v7-native/NATIVE6.md)
-    native6 = args.checkpoint.startswith("NATIVE6-")
+    # UI2A (PRIVATE engineering only, 2026-12-22): 1.1.1 + the new interface (V7_UI2, src/ui2)
+    # UI2B (PRIVATE engineering only, 2026-12-22): UI2A + every other page of the new interface
+    # UI2C (PRIVATE engineering only, 2026-12-22): UI2B + soft-edged shapes, the pages' movements, the console findings
+    # UI2D (PRIVATE engineering only, 2026-12-23): UI2C + the owner's 17 points after the UI2C console test
+    # UI3A (PRIVATE engineering only, 2026-12-23): UI2D as the only interface (the old one and the switch are gone),
+    # pictures fetched before they are looked at, shutters and fences whole under Motion smoothing
+    # UI3B (PRIVATE engineering only, 2026-12-23): UI3A + the console findings (the shutter rule's cost, live restoration's
+    # first picture, the start's wait, the source list) and the next episode's picture on its card
+    # UI4A (PRIVATE engineering only, 2026-12-23): UI3B + the themes, the next episode's card beside an upright cover, the
+    # next made picture begun while the graphics processor draws (same pictures)
+    # UI5A (PRIVATE engineering only, 2026-12-24): UI4A + twelve themes with their own light, Validation on real film
+    # scenes, Selection for 1080p films, the internet speed setting
+    # UI6A (PRIVATE engineering only, 2026-12-24): UI5A + a film's queue of half a second (UI5A's missed pictures), themes
+    # with a scene, a title face, a frame and a mark of their own, every theme's colours changed within it
+    # UI7A (PRIVATE engineering only, 2026-12-24): UI6A + a film inside a faster stream, ten themes with living light (one
+    # more of their own, three gone), one choice of colour, the stream alone on the connection
+    # UI8A (PRIVATE engineering only, 2026-12-24): UI7A + films over HTTP(S) read by the app itself, sources asked for once
+    # UI9A (PRIVATE engineering only, 2026-12-25): UI8A + servers that close after every answer, libcurl's clock, an
+    # earlier change back to NATIVE4's engine
+    # UI10A (PRIVATE engineering only, 2026-12-25): UI9A + the video's rhythm, the queued start, slow lines
+    ui10a = args.checkpoint.startswith("UI10A-")
+    ui9a = ui10a or args.checkpoint.startswith("UI9A-")
+    ui8a = ui9a or args.checkpoint.startswith("UI8A-")
+    ui7a = ui8a or args.checkpoint.startswith("UI7A-")
+    ui6a = ui7a or args.checkpoint.startswith("UI6A-")
+    ui5a = ui6a or args.checkpoint.startswith("UI5A-")
+    ui4a = ui5a or args.checkpoint.startswith("UI4A-")
+    ui3b = ui4a or args.checkpoint.startswith("UI3B-")
+    ui3a = ui3b or args.checkpoint.startswith("UI3A-")
+    ui2d = ui3a or args.checkpoint.startswith("UI2D-")
+    ui2c = ui2d or args.checkpoint.startswith("UI2C-")
+    ui2b = ui2c or args.checkpoint.startswith("UI2B-")
+    ui2a = ui2b or args.checkpoint.startswith("UI2A-")
+    native6 = ui2a or args.checkpoint.startswith("NATIVE6-")
     native5fix6 = native6 or args.checkpoint.startswith("NATIVE5FIX6-")
     native5fix5 = native5fix6 or args.checkpoint.startswith("NATIVE5FIX5-")
     native5fix4 = native5fix5 or args.checkpoint.startswith("NATIVE5FIX4-")
@@ -309,6 +381,14 @@ def main():
     exe = build / project
     oelf = build / f"{project}.oelf"
     self_bytes = actual["eboot.bin"].read_bytes()
+    # UI3A: the texts only the old interface showed went with it; what a check of an older generation reads of them is
+    # proof of absence now
+    if ui3a:
+        left = [m for m in OLD_LOOK if m in self_bytes]
+        require(not left, f"texts of the old interface are still in the player: {left}")
+
+    def has(marker):
+        return marker in self_bytes or (ui3a and marker in OLD_LOOK)
     if args.role == "player" and (args.checkpoint.startswith("NG27-") or args.checkpoint.startswith("NG27FIX1-")
                                   or args.checkpoint.startswith("NG28-") or args.checkpoint.startswith("NG28FIX1-") or ng28fix1a):
         # NG27: no folder of the build machine in the executable (__FILE__ paths are repository-relative)
@@ -351,7 +431,7 @@ def main():
                         for name, va in symbols.items()), "GPU upscale implementation missing")
             require(not any("audioprobe" in name for name in symbols), "raw audio probe linked into player")
         if ng5:
-            require(all(marker in self_bytes for marker in (b"preload tracks: audio ", b"already late at render start",
+            require(all(has(marker) for marker in (b"preload tracks: audio ", b"already late at render start",
                                                            b"first input: pts=")),
                     "NG5 provider, render or motion breadcrumbs missing")
             pacing = build / "CMakeFiles/ps4iptv.dir/src/player/hwdec/validated/pacing.cpp.obj"
@@ -406,7 +486,7 @@ def main():
             require(b"a row of the search gave up" in self_bytes, "NG10 check of the rows' hand-off missing")
             require(b"V7-PLAYER-NG9-" not in self_bytes, "the package still points at the NG9 package")
         if ng11:
-            require(all(marker in self_bytes for marker in (b"NG11 copies: sources %llu read in place",
+            require(all(has(marker) for marker in (b"NG11 copies: sources %llu read in place",
                                                            b"NG11 in place (no copy in or out): ",
                                                            b"frame pool: %d slots of %.2f MB")),
                     "NG11 frame pool measurements missing")
@@ -419,7 +499,7 @@ def main():
                     "the player was linked with an FFmpeg without NG11's decoder (ps4dec.c, v7hw_bridge.h)")
             require(b"V7-PLAYER-NG10-" not in self_bytes, "the package still points at the NG10 package")
         if ng12:
-            require(all(marker in self_bytes for marker in (b"NG12 rhythm (app swap returns on the CPU clock, not HDMI scanout)",
+            require(all(has(marker) for marker in (b"NG12 rhythm (app swap returns on the CPU clock, not HDMI scanout)",
                                                            b"screen rate known when the video began: %s")),
                     "NG12 presentation measurements missing")
             require(b"V7-PLAYER-NG11-" not in self_bytes, "the package still points at the NG11 package")
@@ -429,7 +509,7 @@ def main():
             require(b"V7-PLAYER-NG12-" not in self_bytes, "the package still points at the NG12 package")
         if fix1:
             # NG13-FIX1: the frame pool's budget, its order before the drawing and the decoder's memory diagnostics
-            require(all(marker in self_bytes for marker in (
+            require(all(has(marker) for marker in (
                 b"frame pool: %d slots of %.2f MB the GPU reads and writes in place (%d decoded, %d made); ",
                 b"too little direct memory for the decoder (%llu bytes of its own at the failure): %s",
                 b"direct memory free in one piece %lld MB; the GPU side holds %.1f MB, of which the frame pool ",
@@ -441,7 +521,7 @@ def main():
         if fix2:
             # NG13-FIX2: the decoder log's history leaves the main thread, the start-up step is told apart from the
             # decoder's, and the main loop's long passes are recorded
-            require(all(marker in self_bytes for marker in (
+            require(all(has(marker) for marker in (
                 b"V7 HW3 diagnostic log start, before any native call",
                 b"hwdec.paused_after_stop" if ng16fix1 else b"hwdec.turned_off_after_start_crash",
                 b"diagnostics.hwdec_test.previous_recovered",
@@ -474,7 +554,7 @@ def main():
                 require(len(old) > 1000 and old not in self_bytes, "the player draws with an earlier paint program: " + snapshot)
             require("HAS_OTHER" in source and "between6" in source and "#define SIX_TAPS 8u" in source,
                     "paint.cl is not NG14's with the six taps as a switch")
-            require(all(marker in self_bytes for marker in (
+            require(all(has(marker) for marker in (
                 b"A/B %s at %.0f s, quality %d, same pictures and settings: NG13 PSNR %.2f dB grid %+.3f (%d drawn, ",
                 b"A/B GPU drawing in place, same pictures: NG13 p50 %.2f p95 %.2f worst %.2f ms (%d, %s), NG14 ",
                 b"  %s reconstruction %s; GPU drawing %s%s%s; left to the processor %.1f %% (%llu of ",
@@ -507,7 +587,7 @@ def main():
                 old = program(snapshot)
                 require(len(old) > 1000 and old not in self_bytes, "the player draws with NG14's paint program: " + snapshot)
             require("SIX_TAPS" not in (REPO / "src/player/gpu/paint.cl").read_text(), "paint.cl still has NG14's six taps")
-            require(all(marker in self_bytes for marker in (
+            require(all(has(marker) for marker in (
                 b"NG15 sustained (after 5 s): %llu new pictures in %.2f s, gaps of 1/2/3/4+ refreshes ",
                 b"29.97 -> 59.94 at %.1f s against the native 59.94 pictures: %d drawn (%d refused), PSNR %.2f dB ",
                 b"motion-1080p5994.mkv", b"motion-1080p2997-from60.mkv",
@@ -881,26 +961,37 @@ def main():
                 added, removed = {"src/player/enhance/pull_clock.h"}, set()
             base = ("build/checkpoint-v7-ng28fix1" if ng28fix1a else "build/checkpoint-v7-ng28" if ng28fix1 else "build/checkpoint-v7-ng27fix1" if ng28 else "build/checkpoint-v7-ng27" if ng27fix1 else "build/checkpoint-v7-ng26fix2" if ng27 else "build/checkpoint-v7-ng26fix1" if ng26fix2 else "build/checkpoint-v7-ng26" if ng26fix1 else "build/checkpoint-v7-ng25" if ng26 else "build/checkpoint-v7-ng24" if ng25 else "build/checkpoint-v7-ng23" if ng24 else "build/checkpoint-v7-ng22" if ng23 else "build/checkpoint-v7-ng21" if ng22 else "build/checkpoint-v7-ng20fix2" if ng21 else "build/checkpoint-v7-ng20fix1" if ng20fix2 else "build/checkpoint-v7-ng20" if ng20fix1 else "build/checkpoint-v7-ng19fix1" if ng20 else "build/checkpoint-v7-ng19" if ng19fix1 else "build/checkpoint-v7-ng18fix5" if ng19 else "build/checkpoint-v7-ng18fix4" if ng18fix5 else "build/checkpoint-v7-ng18fix3" if ng18fix4 else "build/checkpoint-v7-ng18fix2" if ng18fix3 else "build/checkpoint-v7-ng18fix1" if ng18fix2 else "build/checkpoint-v7-ng18" if ng18fix1 else "build/checkpoint-v7-ng17fix4" if ng18 else "build/checkpoint-v7-ng17fix3" if ng17fix4 else "build/checkpoint-v7-ng17fix2" if ng17fix3 else "build/checkpoint-v7-ng17fix1" if ng17fix2 else "build/checkpoint-v7-ng17" if ng17fix1 else "build/checkpoint-v7-ng16fix1" if ng17
                     else "build/checkpoint-v7-ng15")
-            with tarfile.open(REPO / base / "source-snapshot.tar.gz") as t:
-                engine = [m for m in t.getmembers() if m.isfile() and m.name.startswith("src/player/")]
-                require(len(engine) > 50, "NG15's engine sources not found in its snapshot")
-                for m in engine:
-                    if m.name in style_files or m.name in removed:
-                        continue
-                    here = REPO / m.name
-                    require(here.is_file() and here.read_bytes() == t.extractfile(m).read(),
-                            f"the engine differs from {base}'s: {m.name}")
-                now = {p.relative_to(REPO).as_posix() for p in (REPO / "src/player").rglob("*") if p.is_file()}
-                require(now == ({m.name for m in engine} - removed) | added, "engine files added or removed since " + base)
+            if ui2a:
+                # the interface alone changes: everything that plays, draws video, sounds, loads and stores is 1.1.1's
+                # (git tag ui2-baseline) byte for byte; the one exception counts the main thread's wait for the screen
+                kept = ["src/" + d for d in ("core", "downloads", "iptv", "media", "native", "network", "platform", "player",
+                                             "smb", "storage", "sync", "torrent")]
+                def git(*words):
+                    return subprocess.check_output(["git", "-C", str(REPO), *words], text=True).split()
+                require(git("diff", "--name-only", "ui2-baseline", "--", *kept) == (UI10A_ENGINE if ui10a else UI9A_ENGINE if ui9a else UI8A_ENGINE if ui8a else UI7A_ENGINE if ui7a else UI6A_ENGINE if ui6a else UI5A_ENGINE if ui5a else UI4A_ENGINE if ui4a else UI3B_ENGINE if ui3b else UI3A_ENGINE if ui3a else ["src/native/native_renderer.cpp"]),
+                        "the engine differs from 1.1.1's")
+                require(not git("ls-files", "--others", "--exclude-standard", "--", *kept), "engine files added since 1.1.1")
+            else:
+                with tarfile.open(REPO / base / "source-snapshot.tar.gz") as t:
+                    engine = [m for m in t.getmembers() if m.isfile() and m.name.startswith("src/player/")]
+                    require(len(engine) > 50, "NG15's engine sources not found in its snapshot")
+                    for m in engine:
+                        if m.name in style_files or m.name in removed:
+                            continue
+                        here = REPO / m.name
+                        require(here.is_file() and here.read_bytes() == t.extractfile(m).read(),
+                                f"the engine differs from {base}'s: {m.name}")
+                    now = {p.relative_to(REPO).as_posix() for p in (REPO / "src/player").rglob("*") if p.is_file()}
+                    require(now == ({m.name for m in engine} - removed) | added, "engine files added or removed since " + base)
             require(not any("design-references" in name or name.endswith(".webp") for name in actual),
                     "the design references are in the package")
-            require(all(marker in self_bytes for marker in (
+            require(all(has(marker) for marker in (
                 b"appearance.accent.coral\0", b"player.close_subtitles\0", b"detail.container\0",
                 b"episode.code_short\0")), "the V7 interface's strings are missing")
             require(b"V7-PLAYER-NG15-" not in self_bytes, "the package still points at the NG15 package")
             if ng16fix1:
                 # NG16-FIX1: crash guards judged on evidence, the V7 White default, R3 details, the subtitle style
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"hwdec.paused_after_stop\0", b"hwdec.off_for_version\0", b"appearance.accent.white\0",
                     b"subtitle.preset.cinema\0", b"InstrumentSerif-Regular.ttf\0", b"sub-back-color\0")),
                     "NG16-FIX1 guards, accent or subtitle style missing")
@@ -910,7 +1001,7 @@ def main():
                 require(b"V7-PLAYER-NG16-" not in self_bytes, "the package still points at the NG16 package")
             if ng17:
                 # NG17: the motion rules with their before/after steps, the NG17 media and the scene keeper's measure
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"ng17-quality\0", b"ng17-water-before\0", b"ng17-flashes\0", b"ng17-rain-720p50.mkv\0",
                     b"ng17-water-1080p2997.mkv\0", b"ng17-neon-1080p25.mkv\0", b"ng17-flashes-720p24.mkv\0",
                     b"%s at %.0f s, NG%d rules: %d made, %d repeated (cut or uncertain); shown %.2f dB, made %.2f ")),
@@ -918,7 +1009,7 @@ def main():
                 require(b"V7-PLAYER-NG16FIX1-" not in self_bytes, "the package still points at the NG16-FIX1 package")
             if ng17fix1:
                 # NG17-FIX1: native and before steps for the demanding files, the scheduling's and the cadence's lines
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"fix1-water-native\0", b"fix1-water-before\0", b"fix1-neon-native\0", b"fix1-neon-before\0",
                     b"; GPU scheduling: NG17 (before NG17-FIX1)\0", b"NG17-FIX1 steps ms a pair: ",
                     b"; NG17-FIX1 ends seen late %s, %llu waited for a place %s",
@@ -927,7 +1018,7 @@ def main():
                 require(b"V7-PLAYER-NG17-" not in self_bytes, "the package still points at the NG17 package")
             if ng17fix2:
                 # NG17-FIX2: the before steps (start, lights) and the warm-up's report
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"fix2-water-before\0", b"fix2-neon-before\0", b"fix2-live-before\0", b"fix2-flashes-before\0",
                     b"; lights: NG17-FIX1 (before NG17-FIX2)\0", b"; start: NG17-FIX2 warm-up\0",
                     b"NG17-FIX2 warm-up%s: %d made-up %dx%d pairs (%d drawn) in %.0f ms; drawing %s ")),
@@ -935,7 +1026,7 @@ def main():
                 require(b"V7-PLAYER-NG17FIX1-" not in self_bytes, "the package still points at the NG17-FIX1 package")
             if ng17fix3:
                 # NG17-FIX3: unique durable report names, sessions, the menu-close label, capture steps, new stages
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"capture-ref60\0", b"capture-rain\0", b"ctest.confirm_new\0", b"ctest.export_synced\0",
                     b"closed from the system menu", b"network_shutdown\0", b"stop_downloads\0",
                     b"Validation-Report\0", b".partial\0")),
@@ -985,6 +1076,26 @@ def main():
                     rain = {0x67553e64a3149466: 0xe21b9a9c216ae186, 0x81bd9b0c4e8901eb: 0xe21b9a9c216ae186}
                     require(not any(struct.pack("<Q", h) in self_bytes for h in (*renewed, *rain)),
                             "NATIVE4's pixel hashes still in")
+                    if ui3a:
+                        # shutters, blinds and fences stay whole (PairMotion::settleRepeats): every sum is new, each
+                        # case no worse in dB than before (tests/v7-ng17/check_ng17.sh); NATIVE5's must be gone
+                        sums = {0x36c92f4986520144: 0xdfbae6f5d310d6a2, 0x864c6677fe908cee: 0xf91f08ef01016d76,
+                                0xf33f55edc6cd9ba6: 0x8ae7ffccfee35562, 0xc3ea1febe668809c: 0x59e0392e2770beac,
+                                0xe21b9a9c216ae186: 0x2cd015a2985d2c43, 0x1f065dee10a6ff8b: 0x929e393cdadf5284,
+                                0x0e9e70b144db3fbc: 0x36a2314337eb3903}
+                        require(not any(struct.pack("<Q", h) in self_bytes for h in sums), "NATIVE5's pixel hashes still in")
+                        renewed = {h: sums[v] for h, v in renewed.items()}
+                        rain = {h: sums[v] for h, v in rain.items()}
+                    if ui5a:
+                        # loose blocks mended, far away look-alikes given up (Selection::mend, calm): every sum is new,
+                        # the cases' floors are the same (tests/v7-ng17/check_ng17.sh); UI3A's must be gone
+                        sums = {0xdfbae6f5d310d6a2: 0x1f9857b654343c52, 0xf91f08ef01016d76: 0xddced7355dcfaac4,
+                                0x8ae7ffccfee35562: 0xf690d7517fa11614, 0x59e0392e2770beac: 0x95ac6450a179288e,
+                                0x2cd015a2985d2c43: 0x71b4dfacac7bb47a, 0x929e393cdadf5284: 0x0c5f15297b597412,
+                                0x36a2314337eb3903: 0x06c1d4c4cc06ee3b}
+                        require(not any(struct.pack("<Q", h) in self_bytes for h in sums), "UI3A's pixel hashes still in")
+                        renewed = {h: sums[v] for h, v in renewed.items()}
+                        rain = {h: sums[v] for h, v in rain.items()}
                     require(all(struct.pack("<Q", h) in self_bytes for h in rain.values()), "NATIVE5's rain hash missing")
                     require(all(h in new for h in renewed), "NATIVE5 renews a hash this check does not know")
                     new = tuple(renewed.get(h, h) for h in new)
@@ -1003,7 +1114,7 @@ def main():
                     r"0x([0-9a-f]{2})\b", text[text.index("CODE[CODE_BYTES]"):text.index("};", text.index("CODE[CODE_BYTES]"))]))
                 require(len(restore_program) == (23664 if ng18fix2 else 21056 if ng18fix1 else 27176) and restore_program in self_bytes,
                         "the player lacks Picture Restoration's GPU programs")
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"gpu-restore\0", b"play-restore-dark\0", b"play-restore-film\0", b"play-restore-live\0",
                     b"play-restore-60\0", b"play-dark-off\0", b"capture-restore\0", b"ng18-dark-1080p24.mkv\0",
                     b"enhance.picture.off\0", b"pictureRestoration\0",
@@ -1025,7 +1136,7 @@ def main():
             if ng18fix1:
                 # NG18-FIX1: the coarse colour stage's programs, clean footage's count and status, the new steps and
                 # media, the capture's "clean" marker and the GPU clock of restoration
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"restoreCells\0", b"restoreCoarse\0", b"restoreApply\0", b"play-restore-60-water\0",
                     b"play-restore-clean-60\0", b"capture-dark-off\0", b"ng18fix1-water-iptv-1080p2997.mkv\0",
                     b"enhance.restore.clean\0", b"ctest.play-restore-60-water\0", b"clean\0",
@@ -1034,7 +1145,7 @@ def main():
                 require(b"V7-PLAYER-NG18-" not in self_bytes, "the package still points at the NG18 package")
             if ng18fix2:
                 # NG18-FIX2: the restoration stages' own GPU clocks, the light captures and their strings
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"(NG18-FIX2: fine stage %s; colour blotch stage %s)", b"capture-flashes\0",
                     b"capture-flashes-restore\0", b"capture-neon\0", b"ctest.capture-flashes-restore\0",
                     b"the colour planes' rows differ")),
@@ -1043,7 +1154,7 @@ def main():
             if ng18fix3:
                 # NG18-FIX3: the streamed USB copy's diagnostics, frame captures as their own ZIP, the logs-only export,
                 # the USB export test and the FTP index
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"-Captures-run\0", b"INDEX.txt\0", b"usb-synced\0", b"read source\0", b"console copy changed\0",
                     b"ctest.usb_test\0", b"ctest.export_logs\0", b"ctest.export_captures_failed\0",
                     b"result: PASSED: ", b"/user\0")),
@@ -1051,13 +1162,13 @@ def main():
                 require(b"V7-PLAYER-NG18FIX2-" not in self_bytes, "the package still points at the NG18-FIX2 package")
             if ng18fix4:
                 # NG18-FIX4: the drawing's own GPU clock in the log and the Validation's GPU line
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"; NG18-FIX4 the GPU's own clock %s", b"NG18-FIX4 the GPU's own clock p50 %.2f p95 %.2f (%llu)")),
                     "NG18-FIX4 drawing clocks missing")
                 require(b"V7-PLAYER-NG18FIX3-" not in self_bytes, "the package still points at the NG18-FIX3 package")
             if ng18fix5:
                 # NG18-FIX5: the made pictures' own sources in a capture, the gunfire and pitch captures and their strings
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"pair-source\0", b"capture-gunfire\0", b"capture-pitch\0", b"ctest.capture-gunfire\0",
                     b"ctest.capture-pitch\0", b"%d sources of the made ones) from media %.2f to %.2f s%s")),
                     "NG18-FIX5 pair sources or captures missing")
@@ -1076,7 +1187,7 @@ def main():
                 patch = (REPO / "scripts/ffmpeg-patches/subtitles-ng19.sh").read_bytes()
                 require(f"+subtitles-ng19-{hashlib.sha256(patch).hexdigest()[:16]}" in (prefix / ".build-ok").read_text(),
                         "the player was linked with an FFmpeg without NG19's subtitle fixes")
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"Unable to pack subtitle layers.", b"track.unsupported\0", b"player.codec_unsupported_named\0",
                     b"hardware accelerated AV1", b"@v7fmt:lavfi=[format=yuv420p]", b"@v7deint:lavfi=[bwdif=mode=",
                     b"video-frame-info/interlaced\0", b"info.deinterlaced_fields\0", b"info.converted_8bit\0",
@@ -1088,7 +1199,7 @@ def main():
             if ng19fix1:
                 # NG19-FIX1: the report's groups, software where the hardware does not apply, the extended depth floor,
                 # the Turkish text check, queued mpv calls, the field-rate deinterlacing and its step down
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"picture-restoration\0", b"subtitles\0", b"hwdec.reason.extended_slow\0",
                     b" (hardware not applicable: ", b"subtitle text: %d of %zu lines exact, %d other",
                     b"external subtitle not accepted by mpv: %d (%s)", b"deinterlacing per field dropped %lld pictures",
@@ -1108,7 +1219,7 @@ def main():
                         and f"{digest(patch)}  scripts/mpv-ps4/msg-pacbrew.patch" in manifest
                         and "sd_lavc.c.21.o from sub/sd_lavc.c" in manifest,
                         "the player was not linked with the NG20 libmpv of its manifest")
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"@v7tag:format=", b"@v7cs:lavfi=[", b"49.261086",
                     b"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,",
                     b"precompiled shader not found", b"HTTP error ", b"Could not open/initialize audio device",
@@ -1122,7 +1233,7 @@ def main():
             if ng20fix1:
                 # NG20-FIX1: the v7colour filter in FFmpeg and its bridge, the GPU program, the plan's filter, the
                 # colour capture steps, the queued mpv errors' counter; FFmpeg's colorspace no longer planned
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"v7colour\0", b"V7 Player's colour mapping to BT.709 SDR.\0",
                     b"graphics processor: %ld pictures equal the processor's (largest difference %d): used from now on",
                     b"v7colour=matrix=", b"primaries=bt.709:gamma=bt.1886:light=display:sig-peak=1",
@@ -1134,7 +1245,7 @@ def main():
                 require(b"V7-PLAYER-NG20-" not in self_bytes, "the package still points at the NG20 package")
             if ng20fix2:
                 # NG20-FIX2: the miss of a picture from before the plan, its report line and the plain P3 step
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"no renderer for a picture from before the colour plan (%s: it converts primaries, the plan's ",
                     b" (%lu more of a picture from before it)", b"play-colour-p3\0", b"ctest.play-colour-p3\0")),
                     "NG20-FIX2 miss judgement, report line or step missing")
@@ -1142,7 +1253,7 @@ def main():
             if ng21:
                 # NG21: the audio chains (mixdown without clipping, dialogue, night, the meter), the audio settings and
                 # their strings, the audio steps and media, the source choice's cache marks and status clips
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"aresample=ocl=stereo:osf=fltp:rematrix_maxval=1000\0", b"alimiter=limit=0.977:attack=5:release=100:level=0",
                     b"clev=1.189207:slev=0.5:lfe_mix_level=0", b"stereotools=mlev=1:slev=0.6", b"acompressor=threshold=0.05",
                     b"af-metadata/", b"lavfi.astats.Overall.Peak_level\0", b"audio-delay\0", b"dialogueEnhancement\0",
@@ -1168,7 +1279,7 @@ def main():
                 require(f"{digest(patch)}  scripts/mpv-ps4/sd_ass-v7.patch" in manifest
                         and "sd_ass.c.21.o from sub/sd_ass.c + scripts/mpv-ps4/sd_ass-v7.patch" in manifest,
                         "the player was not linked with the NG22 libmpv of its manifest")
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"V7: lines with no time on screen: each is shown for its reading time",
                     b"V7: text not in UTF-8: read as Windows-%d", b" (hidden until turned on)\0",
                     b"colour: started %.2f s after loading", b"asetnsamples=n=2048:p=0",
@@ -1189,7 +1300,7 @@ def main():
                 require(f"{digest(patch)}  scripts/mpv-ps4/demux-v7.patch" in manifest
                         and "demux.c.21.o from demux/demux.c + scripts/mpv-ps4/demux-v7.patch" in manifest,
                         "the player was not linked with the NG23 libmpv of its manifest")
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"V7: subtitle stream %d: %llu packets from the file (%llu not marked keyframe there), %llu handed to the player",
                     b"V7: subtitle stream %d: chosen, read already (%llu packets, no refresh), from %.3f s",
                     b"subtitle tracks not kept read: this libmpv has no V7 demux.c", b"play-sub-nokey\0",
@@ -1204,7 +1315,7 @@ def main():
                                 "sceLibcMspaceCreate"):
                     require(re.search(r"^__wrap_%s T " % wrapped, raw_symbols, re.M) is not None,
                             "the NG24 probe's wrap of %s is not linked" % wrapped)
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"audio track %d while playing over the network: exact seek to the playing position: %d (%s)",
                     b"relative+exact\0", b"subtitle drawing (NG24): mpv sub_get_bitmaps %llu calls",
                     b"heap: in use %.1f MB (most %.1f), from the system %.1f MB (most %.1f)",
@@ -1214,14 +1325,14 @@ def main():
             if ng26:
                 # NG26: the compact playback info, the Subtitles and Storage categories, the subtitle preview's
                 # strings; the engineering detail and Validation stay in the checkpoint (engineering build)
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"info.dynamic_range\0", b"info.engineering\0", b"settings.cat.subtitles\0",
                     b"settings.cat.storage\0", b"subtitle.preview_actual\0", b"ctest.title\0")),
                     "NG26 info panel, settings categories, subtitle preview or Validation missing")
                 require(b"V7-PLAYER-NG24-" not in self_bytes, "the package still points at the NG24 package")
             if ng26fix2:
                 # NG26-FIX2: the font kept for libass, the targets' names, the split verdict, the new steps and file
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"NG26-FIX2: no font file read while a picture is drawn", b"NG26-FIX2 default font from memory",
                     b"motionTarget\0", b"enhance.smooth.fixed50\0", b"ctest.verdict_line\0", b"ctest.cold_used\0",
                     b"counts_toward_verdict", b"play-sub-cycle\0", b"play-sub-switch\0", b"play-50-native\0",
@@ -1231,18 +1342,18 @@ def main():
                 require(b"V7-PLAYER-NG26FIX1-" not in self_bytes, "the package still points at the NG26-FIX1 package")
             if ng27:
                 # NG27: the torrent engine (libtorrent linked), its settings, notice, errors and downloads
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"torrent.notice.title\0", b"torrent.error.no_peers\0", b"download.no_torrent\0", b"v7t\0")),
                     "NG27 torrent notice, errors or the v7t protocol missing")
                 if not native6:   # NATIVE6: the torrent settings are fixed values, no rows
-                    require(all(marker in self_bytes for marker in (b"settings.torrents\0", b"settings.torrent_upload\0")),
+                    require(all(has(marker) for marker in (b"settings.torrents\0", b"settings.torrent_upload\0")),
                             "NG27 torrent settings missing")
                 require(b"libtorrent" in self_bytes, "the BitTorrent engine is not linked")
                 require(b"V7-PLAYER-NG26FIX2-" not in self_bytes, "the package still points at the NG26-FIX2 package")
             if ng27fix1:
                 # NG27-FIX1: the Stremio account (official API and link service, sign-in screens, the QR code drawn on
                 # the console), one Stremio source; catalog-only add-ons no longer refused for having no streams
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"https://api.strem.io\0", b"https://link.stremio.com\0", b"stremio-link\0", b"stremio-manager\0",
                     b"stremio.sign_in_email\0", b"stremio.link_step_scan\0", b"stremio.no_media_addons\0",
                     b"addonCollectionGet", b"datastorePut", b"qrcodegen")),
@@ -1251,26 +1362,26 @@ def main():
             if ng28:
                 # NG28: WebP decoding linked, paged catalogs and their status, the 4K halving (filter modes, the fit
                 # kernel) and the smoothing's reason above 1080p
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"browse.loading_more\0", b"enhance.idle.large\0", b"halve a picture larger than 1920x1088", b"larger than 3840x2176\0",
                     b"fit=1", b"halved on the graphics processor", b"WebP")),
                     "NG28 WebP decoding, catalog pages, or the 4K halving missing")
                 require(b"V7-PLAYER-NG27FIX1-" not in self_bytes, "the package still points at the NG27-FIX1 package")
             if ng28fix1:
                 # NG28-FIX1: the film pull clock's diagnostics, the drops after a wait, Home's source selector
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"session pacing (NG28-FIX1)", b"enhance.late_replaced\0", b"info.dropped_value_waits\0",
                     b"source-switcher\0", b"switch.title\0", b"home.switch_source\0", b"connect.back_to\0")),
                     "NG28-FIX1 pacing diagnostics or the source selector missing")
                 require(b"V7-PLAYER-NG28-" not in self_bytes, "the package still points at the NG28 package")
             if ng28fix1a:
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"NG28-FIX1A libass font set-up", b"fonts folder from memory", b"no font file read when a subtitle track starts")), "the fonts folder from memory missing")
                 require(b"V7-PLAYER-NG28FIX1-" not in self_bytes, "the package still points at the NG28-FIX1 package")
                 require((b"film deadline made strict" in self_bytes) == ng28fix1b,
                         "the adaptive film deadline is in candidate A or missing from candidate B")
             if ng28fix1k2:
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"HW1_REALTIME", b"info.realtime_slow\0", b"sound thread: %s", b"set by V7",
                     b"the film played slower than real time", b"kept, the processor's ways are slower at this size",
                     b"the graphics processor's conversion is tried again")),
@@ -1278,7 +1389,7 @@ def main():
                 require(b"V7-PLAYER-NG28FIX1K-" not in self_bytes, "the package still points at the NG28FIX1K package")
             if ng28fix1k3:
                 # 1.0.0: source lists keep every resolution and mark the recommended and the best 4K stream
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"source.recommended\0", b"source.best_4k\0", b"source.high_bitrate\0", b"Recommended for PS4\0")),
                     "the 1.0.0 source recommendations missing")
                 require(b"V7-PLAYER-NG28FIX1K2-" not in self_bytes, "the package still points at the NG28FIX1K2 package")
@@ -1298,13 +1409,13 @@ def main():
                 one_list = ((b"no-osd set aid \0", b"; no-osd seek 0 relative+exact\0",
                              b"into the matched dub at %.2f s: exact seek to the playing position in the same step")
                             if next1fix1 else (b"; no-osd set aid ",))
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"audio delay %.3f s for %s (track %d): %d (%s)", b"local-resume.json unreadable: ") + one_list),
                     "the dub delay and track in one command list, or the Local Media resume, missing")
                 # next cycle P2 (§5, §6.3): the film's position written and paused when the system's interface comes
                 # over V7 (a close from the system menu gives no notice), the playing entry's journal, the restore of
                 # a save interrupted between its renames
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"system interface over V7: position written, film paused until V7 is in front", b"playing.json\0",
                     b"the save before was interrupted (V7 was closed): the previous one is used")),
                     "the system-menu close protection (P2) missing")
@@ -1314,7 +1425,7 @@ def main():
                 section = b"%s: destination %d -> %d" if next1fix1 else b"%s: section %d -> %d"
                 # NEXT3 §12: the sheet's filter and sort are gone (one automatic order, a quality selector)
                 sheet_marker = b"sheet: quality %s" if next3 else b"sheet: filter %s, sort %s"
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     section, b"playback speed %.2fx: %d; picture processing %s",
                     b"subtitle timing %+.2f s", sheet_marker, b"sheet: %zu title subtitles from %zu add-ons",
                     b"source.subs_verified\0", b"source.download_choose\0", b"sourceDetail\0")),
@@ -1324,20 +1435,20 @@ def main():
                     # §7 the DCI picture's processor fit
                     order_markers = (b"sheet: %zu streams, automatic order%s",) if next3 else (
                         b"sheet: %zu streams, %s order", b"source.sort.console_first\0")
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"%s held: destination %d -> %d", *order_markers,
                         b"source.audio_confirmed\0", b"source.subs_stated\0", b"languagesIgnored\0",
                         b"read-ahead %.0f s in %lld MiB", b"demuxer-max-bytes\0", b" 8-bit 4:2:0 on the processor (too large for the graphics processor's halving)")),
                         "a NEXT1-FIX1 change (held L1 / R1, personal source order, read-ahead memory, DCI processor fit) missing")
                     # the Validation's focused retest scopes (d-pad right; d-pad left, right in the Smart Audio menu)
-                    require(all(marker in self_bytes for marker in (b"retest\0", b"audio-retest\0", b"ctest.retest\0",
+                    require(all(has(marker) for marker in (b"retest\0", b"audio-retest\0", b"ctest.retest\0",
                                                                      b"ctest.audio_retest\0")),
                             "the Validation's NEXT1-FIX1 retest scopes missing")
                 if next2:
                     # NEXT2: the 4K start waits for the plan's own (smaller) picture (§3), the platform capabilities
                     # (§10), the source sheet's details and preferences (§6), the Smart Audio Validation's fresh store
                     # and unfinished-analysis reporting (§8)
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"colour: a %dx%d picture from before the plan (its own is %dx%d): the start waits for it",
                         b"%s; capabilities: %s", b"audio-passthrough\0",
                         b"source.quality_empty\0" if next3 else b"source.prefs_title\0", b"source.f.console\0",
@@ -1347,7 +1458,7 @@ def main():
                 if next3:
                     # NEXT3: §11 the saved-source chip as a destination, §12 the quality selector and the details
                     # panel, §6 / §5 the Validation's A/B steps, the removed choices really gone
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"sheet: quality %s", b"source.quality.uhd\0", b"source.quality_empty\0", b"source.hint_details\0",
                         b"home.switch_source\0", b"play-restore-60-vod\0", b"play-film-vod\0",
                         b"play-4k-dci-gpu-again\0")),
@@ -1362,7 +1473,7 @@ def main():
                     # NATIVE6: the title's summary names every stage (asked of eligible, per-add-on and total bounds)
                     summary = (b"sources of the title: %zu shown; asked %zu of %zu add-ons" if native6 else
                                b"streams of the title: %zu from %zu add-ons asked, %zu duplicates joined, %zu over V7's total bound")
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         summary,
                         b"stremio.addons_changed\0", b"stremio.sync_state_stale\0", b"none deleted automatically",
                         b"true-peak output stage: on, %s")),
@@ -1372,7 +1483,7 @@ def main():
                     require(b"%d older went" not in self_bytes, "the automatic report deletion is still in the player")
                 # next cycle P5 (§8 buffering by source, buffered ranges, causes; §7 Stalker empty genres; §11.2 the
                 # timing adjuster without a limit; §12 the processing at other speeds)
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"next open: %s, read-ahead %.0f s, resume after %.0f s", b"wait %d at %.1f s: %s; %.1f s ahead",
                     b"demuxer-cache-state\0", b"info.buffer_waits_title\0", b"buffer.cause.stopped\0",
                     b"live genre %s: empty in the channel list, %d channels from its own list", b"subtitle.timing_help\0",
@@ -1380,24 +1491,24 @@ def main():
                     "the P5 buffering, Stalker genre, timing or speed work missing")
                 # next cycle P6 (§9 per-source settings, §10 five more languages and localized units, §11.1 the
                 # libmpv of NEXT1: Windows-1255 / 1256 / 1257 for embedded text tracks, sd_ass-next1.patch)
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"source %s: playback preference %d %s", b"source %s: every playback preference follows Settings",
                     b"sourceSettings\0", b"source_prefs.inherit\0", b"format.unit_mb\0",
                     "Português (Brasil)\0".encode(), "Русский\0".encode(), "Español\0".encode(),
                     "Français\0".encode(), "Deutsch\0".encode())),
                     "the P6 per-source settings or the five languages missing")
                 # next cycle P7 (§3): the places' look-alike check and the matcher's version in the verdict cache's key
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"look-alike%s set aside: the next window agreed)", b"v7-audio-match-2\0")),
                     "the P7 Smart Audio matcher changes missing")
                 # next cycle P8 (§14): SMB2 / SMB3 network shares (libsmb2, its stream protocol, the saved servers)
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"player: file %d open: %s, %lld bytes", b"v7smb\0", b"network_shares.json\0",
                     b"smb.error_protocol\0", b"the network share protocol could not be registered: network shares cannot play",
                     b"libsmb2 6.3\0", b"the server answers without the legacy prefix of the address")),
                     "the P8 network shares (SMB) or the Jellyfin 12 address fallback missing")
                 # next cycle P10 (§19): the startup report after a start that never reached its first screen
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"startup report %d of %d written: console %s, %zu USB drive(s) of %zu",
                     b"V7-Player-Startup-Report-\0")),
                     "the P10 startup report missing")
@@ -1440,7 +1551,7 @@ def main():
                 # NATIVE5: no HDR setting any more; its parts (strings, steps, the Dolby Vision switch of its libmpv)
                 require(not any(marker in self_bytes for marker in (b"settings.hdr_output.auto\0", b"hdrOutputMode\0")),
                         "NATIVE4's HDR setting is still in the package")
-                require(all(marker in self_bytes for marker in (
+                require(all(has(marker) for marker in (
                     b"quality.near_limit\0", b"tone mapped on brightness from", b"enhance.picture.always\0",
                     b"enhance.restore.yielded\0", b"pictureMode\0", b"play-4k-1600p-all\0", b"play-4k-1600p-auto\0",
                     b"colours untouched", b"left out to catch up", b"display-p3")), "a part of NATIVE5 is missing")
@@ -1471,7 +1582,7 @@ def main():
                             "the player still has NATIVE5's choice program")
                     require(len(old_paint) > 1000 and old_paint != new_paint and old_paint not in self_bytes
                             and new_paint in self_bytes, "the player does not draw with NATIVE5-FIX1's paint program")
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"enhance.engine.light\0", b"enhance.engine.missed\0", b"enhance.engine.drawing\0",
                         b"motion engine steps down to NATIVE4's for %.0f s (%s; step ",
                         b"motion engine back to Selection (%llu step(s) down in this ",
@@ -1488,7 +1599,7 @@ def main():
                         fix1_select = kernel(t.extractfile("src/player/gpu/select_kernel.h").read().decode())
                     require(len(fix1_select) > 256 and fix1_select != code and fix1_select not in self_bytes,
                             "the player still has NATIVE5-FIX1's choice program")
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"  %s: NATIVE5-FIX2 engine: Selection %llu pairs, NATIVE4 %llu stepped down, %llu at their "
                         b"deadline; Selection on the processor ms a pair: sources %.1f, start %.1f, fields ",
                         b"Selection was too late for %llu of %llu pairs", b"; planes built %llu kept %llu",
@@ -1500,7 +1611,7 @@ def main():
                 if native5fix3:
                     # NATIVE5-FIX3: the budget's and the give-way's report lines, the judge's rule, the new steps and
                     # their media; the top navigation's nav look is in the interface (not markable by a string)
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"  %s: NATIVE5-FIX3 engine budget: %llu probes (%llu late); smoothing gave way %llu times ",
                         b"motion smoothing gave way %llu times\0", b" (%llu probes, %llu late)\0",
                         b"session motion engine: Selection %llu pairs, NATIVE4 %llu stepped down (%llu steps), %llu at ",
@@ -1519,10 +1630,13 @@ def main():
                     # setting, its stored key, the step), the give-way's reasons, decoder+vo on the native path, the
                     # A/B steps (NATIVE4 alone, NATIVE5-FIX3's rule) and their report section, the real film in
                     # software-4k
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"filter session %llu: film engine %s: %s (Selection's time %.1f ms; admitted %llu, gave ",
                         b"admitted: the source is one Selection keeps up with and the queue had room\0",
-                        b"NATIVE4 for the rest of the video: Selection gave way twice\0",
+                        # UI5A: no end for the rest of the video; it gives way and comes back with the measured room
+                        *((b"back to NATIVE4: a picture was missed while Selection ran\0",
+                           b"more pixels a second than Selection keeps up with (above 1080p30)\0") if ui5a else
+                          (b"NATIVE4 for the rest of the video: Selection gave way twice\0",)),
                         b", film gate: admitted %llu, gave way %llu (%s)\0",
                         b", %llu of the missed in the start/seek grace\0",
                         b", GPU search ms p50 %.1f p95 %.1f (queue p50 %.1f p95 %.1f)\0",
@@ -1535,7 +1649,7 @@ def main():
                         b"missing (optional, the real film): ")),
                         "a part of NATIVE5-FIX4 is missing")
                     if not native6:   # NATIVE6: no 4K setting (nothing larger than 1080p is processed)
-                        require(all(marker in self_bytes for marker in (
+                        require(all(has(marker) for marker in (
                             b"settings.smooth4k\0", b"settings.smooth4k.desc\0", b"motionSmoothing4k\0")),
                             "NATIVE5-FIX4's 4K setting is missing")
                     require(b"V7-PLAYER-NATIVE5FIX3-" not in self_bytes,
@@ -1551,7 +1665,7 @@ def main():
                         r"0x([0-9a-f]{2})\b", paint_header.split("CODE[CODE_BYTES] = {", 1)[1].split("};", 1)[0]))
                     require(len(paint_code) == int(re.search(r"CODE_BYTES = (\d+);", paint_header)[1])
                             and paint_code in self_bytes, "the drawing programs are not in the package as compiled")
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b", GPU busy %.0f %% by its own clock (drawing %.0f, search %.0f, restoration %.0f ms a second)\0",
                         b"software 4K, %s without the loop filter (measurement only): %s%s\0",
                         b" (without the loop filter %.1f fps %.2fx)\0")),
@@ -1559,7 +1673,7 @@ def main():
                     require(b"V7-PLAYER-NATIVE5FIX4-" not in self_bytes,
                             "the package still points at the NATIVE5-FIX4 package")
                 if native5fix6:
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"play-restore-60-fix5\0", b"play-restore-60-again\0", b"play-restore-60-fix5-again\0",
                         # NATIVE6: the same steps' A/B, now NATIVE6's room and frame pool against NATIVE5-FIX5's order
                         (b"\n== A/B of NATIVE6 (room and frame pool; same file and settings; limit for missed: 0.5 % of "
@@ -1570,7 +1684,7 @@ def main():
                         b"broken connections (SIGPIPE) %s")),
                         "a part of NATIVE5-FIX6 is missing")
                     if not native6:
-                        require(all(marker in self_bytes for marker in (
+                        require(all(has(marker) for marker in (
                             b"settings.hwdec_retry\0",
                             b"crash guard, hardware decoding: retried from the settings by the user")),
                             "NATIVE5-FIX6's retry of hardware decoding is missing")
@@ -1580,7 +1694,7 @@ def main():
                     # NATIVE6: the graphics processor's automatic check by parts (no viewer-started check), the
                     # engineering step, the Stremio account's watched episodes / identity / newer copies; the removed
                     # settings, keys and the user's retry are gone (their texts and stored keys)
-                    require(all(marker in self_bytes for marker in (
+                    require(all(has(marker) for marker in (
                         b"settings.gpu.pending\0", b"settings.gpu.check_partial\0", b"settings.gpu.part.motion\0",
                         b"NATIVE6 console check started by the app (attempt %d of at most %d)",
                         b"gpu-auto-check\0", b"ctest.gpu-auto-check\0",
@@ -1606,11 +1720,58 @@ def main():
                                         b"settings.gpu.check_do\0", b"settings.gpu.check_title\0",
                                         b"storage.partial\0", b"retried from the settings by the user")
                             if m in self_bytes]
+                    if ui2a:   # 1.1.0 gave the Torrents setting back: it has to be there
+                        require(b"settings.torrents\0" in gone, "1.1.1's Torrents setting is missing")
+                        gone.remove(b"settings.torrents\0")
                     require(not gone, f"NATIVE6 removed these, still in the player: {gone}")
                     require(b"V7-PLAYER-NATIVE5FIX6-" not in self_bytes,
                             "the package still points at the NATIVE5-FIX6 package")
+                # UI2A: the new interface and its measurement are in exactly this package (V7_UI2 is OFF elsewhere)
+                switch = (b"the new interface is %s\0", b"ui2.txt\0", b"ui2.settings.new_ui\0")
+                parts = (() if ui3a else switch) + (b"picker: %zu streams%s\0", b"interface measurement: %zu steps\0",
+                                                    b"appearance.accent.ice\0")
+                require(not ui3a or not any(m in self_bytes for m in switch), "the switch to the old interface is still in the player")
+                require((b"ui2-home.txt\0" in self_bytes and b"image-ahead\0" in self_bytes) == ui3a,
+                        "the pictures fetched ahead are in exactly UI3A's package")
+                require((b"the smoothing gave up on too many pictures" in self_bytes) == ui3b
+                        and (b"no picture to save on this path" in self_bytes) == ui3b, "UI3B's texts are in exactly its package")
+                require((b"theme.midnight.desc\0" in self_bytes and (b"theme: %s, colour: %s, accent: %s" if ui6a else b"theme: %s, accent: %s") in self_bytes) == ui4a,
+                        "the themes are in exactly UI4A's package")
+                ui5a_parts = (() if ui7a else (b"theme.rose.desc\0",)) + (b"film/film24-1080p.mkv\0", b"film/action30-1080p.mkv\0", b"film-24-50\0",
+                              b"capture-film-action\0", b"settings.connection.slow\0", b"ui5-3\0")
+                present = [m for m in ui5a_parts if m in self_bytes]
+                require(present == (list(ui5a_parts) if ui5a else []), f"UI5A's parts in the player: {present}")
+                ui6a_parts = (b"theme.colour\0", b"theme.tone.gold\0", b"themeColours\0", b"V7Velvet-Bold.ttf\0",
+                              b"NATIVE4: its pairs already take most of the time there is\0")
+                present = [m for m in ui6a_parts if m in self_bytes]
+                require(present == (list(ui6a_parts) if ui6a else []), f"UI6A's parts in the player: {present}")
+                ui7a_parts = (b"theme.cover.desc\0", b"film-in-25\0", b"film/film24in50-1080p.mkv\0")
+                present = [m for m in ui7a_parts if m in self_bytes]
+                require(present == (list(ui7a_parts) if ui7a else []), f"UI7A's parts in the player: {present}")
+                ui8a_parts = (b"v7net\0", b"the title under the focus: its sources are asked for ahead\0", b"the server does not answer ranges\0")
+                present = [m for m in ui8a_parts if m in self_bytes]
+                require(present == (list(ui8a_parts) if ui8a else []), f"UI8A's parts in the player: {present}")
+                ui9a_part = b" (the server closes them)\0" in self_bytes
+                require(ui9a_part == ui9a, f"UI9A's part in the player: {ui9a_part}")
+                ui10a_part = b"start not queued: %d (%s)\0" in self_bytes
+                require(ui10a_part == ui10a, f"UI10A's part in the player: {ui10a_part}")
+                require(not ui7a or not any(m in self_bytes for m in (b"theme.rose.desc\0", b"theme.nord.desc\0", b"theme.mocha.desc\0")),
+                        "a theme that is gone is still in the player")
+                faces = sorted(p.name for p in (REPO / "third_party/theme-titles").glob("V7*.ttf"))
+                packed = [f for f in faces if "assets/fonts/" + f in actual]
+                require(len(faces) == 1 and packed == (faces if ui6a else []), f"the themes' title faces in the package: {packed}")
+                present = [m for m in parts if m in self_bytes]
+                require(present == (list(parts) if ui2a else []), f"the new interface's parts in the player: {present}")
+                pages = (b"home: held Right, held Left, the next row\0", b"live TV: held Down, held Up\0", b"ui2.search_titles\0")
+                present = [m for m in pages if m in self_bytes]
+                require(present == (list(pages) if ui2b else []), f"UI2B's pages in the player: {present}")
+                require((b"ui2.live.all\0" in self_bytes) == ui2c, "UI2C's texts are in exactly its package")
+                require((b"ui2.wait.nothing\0" in self_bytes and b"ui2.sort.turn\0" in self_bytes) == ui2d
+                        and (b"recv_buffer_size=" in self_bytes) == ui2d, "UI2D's texts and receive buffer are in exactly its package")
+                face = "assets/fonts/V7Title-ExtraBold.ttf"
+                require((face in actual) == ui2d, "the title face is in exactly UI2D's package")
             elif native4:
-                require(all(marker in self_bytes for marker in (b"settings.hdr_output.auto\0", b"quality.near_limit\0",
+                require(all(has(marker) for marker in (b"settings.hdr_output.auto\0", b"quality.near_limit\0",
                                                                 b"tone mapped on brightness from", b"hdrOutputMode\0")),
                         "a part of NATIVE4 is missing")
                 require("hevc_mc_v7.o" in link_map, "FFmpeg without V7's HEVC motion compensation (--hevc-v7) is linked")

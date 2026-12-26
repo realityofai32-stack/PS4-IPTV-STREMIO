@@ -15,6 +15,11 @@
 #include "pictogram.h"
 #include "text.h"
 #include "theme.h"
+#include "../ui2/moves.h"
+
+namespace ui2 {
+    class Ring;
+}
 
 namespace ui {
 
@@ -25,6 +30,9 @@ namespace ui {
 
     // a list or grid is still gliding: the app keeps drawing frames until it settles
     bool scrolling(double now);
+
+    // something else moves by itself (ui2/moves.h): frames are drawn for a little while from now
+    void keepMoving();
 
     // rounded box added to parent
     c2d::RectangleShape *box(c2d::C2DObject *parent, const c2d::FloatRect &rect, const c2d::Color &color,
@@ -97,6 +105,15 @@ namespace ui {
 
         void setOwner(const c2d::C2DObject *owner) { ownerScreen = owner; }
 
+        // hints a page declares (its keyboard keys) but does not show
+        void setHidden(std::function<bool(const Hint &)> hidden) { unseen = std::move(hidden); }
+
+        // a dialog over the page has hints of its own: the page's are not drawn meanwhile (they stay declared).
+        // Counted: a dialog may open over a dialog
+        static void cover(const c2d::C2DObject *owner, bool covered);
+
+        void onDraw(c2d::Transform &transform, bool draw) override;
+
         // right edge of the last hint (after a setHints / refresh)
         float contentWidth() const { return width; }
 
@@ -115,14 +132,16 @@ namespace ui {
         std::vector<actions::Action> extra;
         const c2d::C2DObject *ownerScreen = nullptr;
         actions::Device drawnFor = actions::Device::Controller;
+        std::function<bool(const Hint &)> unseen;
+        int coveredBy = 0;
         float width = 0;
     };
 
-    // A button. Primary (the screen's main action) is the light button, others a quiet boxed surface. The focused one
-    // gets the accent ring (destructive: solid red). An optional line icon before the caption. See ui/focus_style.h.
+    // A button: a quiet surface; the focused one light with dark text (destructive: red). An optional line icon before the
+    // caption.
     class Button : public c2d::RectangleShape {
     public:
-        Button(const std::string &text, const c2d::FloatRect &rect, bool primary = false);
+        Button(const std::string &text, const c2d::FloatRect &rect);
 
         void setFocused(bool focused);
 
@@ -132,9 +151,7 @@ namespace ui {
 
         void setText(const std::string &text);
 
-        void setPrimary(bool primary);
-
-        // a destructive action (Delete, Cancel download): a dark red pill, never the accent
+        // a destructive action (Delete, Cancel download)
         void setDanger(bool danger);
 
         // a line icon before the caption (Pict::None removes it)
@@ -149,12 +166,6 @@ namespace ui {
         // as wide as its caption needs, within the limits; returns the new width
         float fitWidth(float minWidth, float maxWidth);
 
-        // NG22: Home's hero buttons as V7 Player v0.5.0 drew them (focus::Role::HeroPrimary / HeroSecondary): a pill
-        // with its focus ring outside, a dark gap between (it reads on the accent fill too)
-        void setHero(bool hero);
-
-        static constexpr float HERO_RING_GAP = 6;
-
     private:
         void refresh();
 
@@ -162,15 +173,18 @@ namespace ui {
 
         float iconSize() const;
 
+        float iconWidth() const;      // what is seen of it
+
         Label *caption;
         Pictogram *icon = nullptr;
         bool focused = false;
         bool enabled = true;
-        bool primary;
         bool danger = false;
-        bool hero = false;
-        c2d::RectangleShape *ring = nullptr;   // the hero's outer focus ring
-        void shape();                          // corners and the ring for the size
+
+        void onUpdate() override;
+
+        ui2::Tint fillTint, textTint;           // the focus crosses over from button to button
+        bool tinting = false;
     };
 
     // initials tile used where a logo/poster is missing or still loading
@@ -254,61 +268,9 @@ namespace ui {
         void onDraw(c2d::Transform&,bool) override;
     };
 
-    // Movie poster / series cover in a rounded tile. Images close to the tile's aspect ratio fill it
-    // (cropped evenly, never stretched); others are fitted inside it. Without an image the title is shown.
-    // Optional progress bar (partially watched) and a "watched" badge.
-    class PosterView : public c2d::RectangleShape {
-    public:
-        PosterView(const c2d::FloatRect &rect, unsigned fallbackTextSize);
-
-        void set(const std::string &title, const std::shared_ptr<c2d::Texture> &texture,
-                 const c2d::Vector2i &imageSize);
-
-        // 0 hides the bar
-        void setProgress(float fraction);
-
-        void setWatched(bool watched);
-
-        // a small corner mark: the movie / series has downloaded content (playable offline)
-        void setDownloaded(bool downloaded);
-
-        void setFocused(bool focused);
-
-        // Always fill the tile, whatever the image's shape (cropping the longer side; a portrait poster in a
-        // landscape tile keeps the part `anchorY` (0 top .. 1 bottom) of its height). Default: images far from
-        // the tile's shape are fitted inside it instead.
-        void setCover(bool cover, float anchorY = 0.5f);
-
-        // Focus enlarges the tile around its centre by `scale` (e.g. 1.06) instead of lifting it.
-        void setFocusScale(float scale);
-
-        // artwork drawn slightly darker (not the focused item): texture modulation only
-        void setDimmed(bool dimmed);
-
-    private:
-        void place(const c2d::Vector2i &imageSize);
-
-        c2d::RectangleShape *image;
-        Label *fallback;
-        c2d::RectangleShape *barTrack;
-        c2d::RectangleShape *barFill;
-        c2d::CircleShape *badge;
-        Label *badgeMark;
-        c2d::CircleShape *downloadBadge;
-        std::shared_ptr<c2d::Texture> shown;
-        std::string currentTitle;
-        c2d::Vector2i shownSize;
-        bool showingImage = false;
-        bool lifted = false;
-        bool cover = false;
-        float anchor = 0.5f;
-        float focusScale = 0;
-        bool dimmed = false;
-    };
-
     // Virtualized grid: only the cells on screen (+ one row) exist and are re-bound when scrolling by whole
     // rows. Spacing is derived from the rect; a ScrollBar sits in the right gutter. Focus moves at once; the
-    // drawn rows glide after it (scroll::Smooth), clipped to the grid while they do.
+    // drawn rows glide after it (ui2::Follow), clipped to the grid while they do.
     class GridView : public c2d::RectangleShape {
     public:
         struct Adapter {
@@ -373,13 +335,23 @@ namespace ui {
         float gapX = 0;
         float pitchY = 0;
         float extent = 0;
-        scroll::Smooth smooth;
+        ui2::Follow smooth;
+        bool keepsGliding(int count, int firstBefore, bool animate);
+        int countSeen = -1;
         scroll::SlotBinder binder;   // the item each recycled slot shows (bound when shown for another item)
         double lastUpdate = -1;
+    public:
+        // one focus ring for all cells, over `w` x `h` of the focused one; it follows the focus
+        void setRing(ui2::Ring *r, float w, float h);
+
+    private:
+        ui2::Ring *ring = nullptr;
+        c2d::Vector2f ringSize, ringAt;
+        void placeRing(bool animate);
     };
 
     // Virtualized vertical list: only the visible rows (+ one) exist; rows are re-bound when scrolling. Focus
-    // moves at once; the drawn rows glide after it (scroll::Smooth), clipped to the list while they do.
+    // moves at once; the drawn rows glide after it (ui2::Follow), clipped to the list while they do.
     class ListView : public c2d::RectangleShape {
     public:
         struct Adapter {
@@ -431,6 +403,14 @@ namespace ui {
 
         void place();
 
+        // one plate with the slash for all rows; it follows the focus
+        void stepPlate(double now, double dt);
+
+        c2d::RectangleShape *plate = nullptr;
+        c2d::Shape *plateMark = nullptr;
+        ui2::Follow plateAt;
+        int plateSel = -1;
+        ui2::Glide plateOn;
         Adapter *adapter;
         std::vector<c2d::C2DObject *> rows;
         ScrollBar *bar = nullptr;
@@ -441,7 +421,9 @@ namespace ui {
         float rowH = 0;
         float pitch = 0;
         float extent = 0;
-        scroll::Smooth smooth;
+        ui2::Follow smooth;
+        bool keepsGliding(int count, int firstBefore, bool animate);
+        int countSeen = -1;
         scroll::SlotBinder binder;   // the item each recycled slot shows (bound when shown for another item)
         double lastUpdate = -1;
     };

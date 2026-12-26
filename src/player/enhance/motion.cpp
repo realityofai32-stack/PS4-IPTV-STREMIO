@@ -90,6 +90,10 @@ namespace enhance {
         // the PC (build/v7-ng17fix4-work, NG17-FIX4 README).
         constexpr int LINE_RATIO = 2, LINE_MATCH = 2;
 
+        // UI3, settleRepeats(), half pixels: a vector this near to the shared movement is left alone; two vectors this far
+        // apart can be a repetition; and the difference per 16x16 block that grain alone makes
+        constexpr int REPEAT_NEAR = 12, REPEAT_APART = 11, REPEAT_NOISE = 256;
+
         inline Vector vec(int x, int y) {
             Vector v;
             v.x = (int16_t) x;
@@ -482,6 +486,7 @@ namespace enhance {
         // One camera's movement explains most (moving stage light 0.48 to 0.99); scenes of several movements far less
         // (a film's fast pan over a smooth sky with things moving their own ways: 0.21 to 0.28).
         constexpr double CAMERA_MATCHED = 0.4;
+        constexpr double SHARED_CAMERA = 0.4;   // UI3: matchedShare() from which the blocks' movement is the camera's
         inline void cameraOf(const Pyramid &a, const Pyramid &b, int &cx, int &cy, double &matched) {
             std::vector<int16_t> sa, sb;
             const Plane &a4 = a.level(4), &b4 = b.level(4);
@@ -523,12 +528,14 @@ namespace enhance {
             }
             matched = (double) explained / (double) std::max(1L, textured);
         }
+        // half pixels in steps of 32, halves away from zero (std::lround(v / 32.0), without the calls: every vector asks)
+        inline int whole32(int v) { return v >= 0 ? (v + 16) >> 5 : -((16 - v) >> 5); }
         // the movement most blocks agree on, in 1/16 size pixels (as half pixels of full size), within 16 of them
         inline Vector roughlyAgreed(const std::vector<Vector> &all) {
             constexpr int R = 16, SIDE = 2 * R + 1;
             uint16_t votes[SIDE * SIDE] = {};
             for (const Vector &v: all) {
-                const int x = (int) std::lround(v.x / 32.0), y = (int) std::lround(v.y / 32.0);
+                const int x = whole32(v.x), y = whole32(v.y);
                 if (std::abs(x) <= R && std::abs(y) <= R) votes[(y + R) * SIDE + x + R]++;
             }
             int most = -1, best = R * SIDE + R;
@@ -559,6 +566,28 @@ namespace enhance {
                 if (n > most || (n == most && (y < best.y || (y == best.y && x < best.x)))) {
                     most = n;
                     best = vec(x, y);
+                }
+            }
+            return best;
+        }
+        // UI3: the same, within 16 half pixels of the rough one, from a small table (every pair asks)
+        inline Vector sharedMovement(const std::vector<Vector> &all) {
+            constexpr int R = 18, SIDE = 2 * R + 1;
+            const Vector near = roughlyAgreed(all);
+            uint16_t votes[SIDE * SIDE] = {};
+            for (const Vector &v: all) {
+                if (!apart(v, near, R)) votes[(v.y - near.y + R) * SIDE + v.x - near.x + R]++;
+            }
+            Vector best = near;
+            int most = 0;
+            for (int y = 2; y < SIDE - 2; y++) {
+                for (int x = 2; x < SIDE - 2; x++) {
+                    int n = votes[y * SIDE + x];
+                    if (n == 0) continue;
+                    for (int dy = -2; dy <= 2; dy++) {
+                        for (int dx = -2; dx <= 2; dx++) n += votes[(y + dy) * SIDE + x + dx];
+                    }
+                    if (n > most) { most = n; best = vec(near.x + x - R, near.y + y - R); }
                 }
             }
             return best;
@@ -1085,7 +1114,7 @@ namespace enhance {
 
     // The trust of each block's surroundings (5x5 blocks): only an area where most blocks have no match fades. A few
     // around a small object do not: mixing its moved and its unchanged picture would show a faint second copy.
-    void PairMotion::smoothTrust() {
+    void PairMotion::smoothTrust(std::vector<uint8_t> &smooth) {
         const int fc = cols * 2, fr = rows * 2;
         for (int row = 0; row < fr; row++) {   // sums of 5 in a row
             const uint8_t *in = &trust[(size_t) (row * fc)];
@@ -1289,11 +1318,15 @@ namespace enhance {
             paths.assign(blocks * PATHS, Vector());
             pathCount.assign(blocks, 0);
             chosen.assign(blocks, Vector());
-            fine.assign(blocks * 4, Vector());
             trust.assign(blocks * 4, 0);
             rowSums.assign(blocks * 4, 0);
-            smooth.assign(blocks * 4, 0);
             stationary.assign(blocks * 4, 0);
+            for (Plan &p: plans) {
+                p.begun = false;
+                p.fine.assign(blocks * 4, Vector());
+                p.smooth.assign(blocks * 4, 0);
+                p.drawnStill.assign(blocks * 4, 0);
+            }
             if (!selection.resize(width, height)) {
                 return false;
             }
@@ -1312,7 +1345,7 @@ namespace enhance {
         scratch = v;   // the same size: no allocation
         for (int row = 0; row < rows; row++) {
             const int r0 = std::max(0, row - 1), r1 = std::min(rows - 1, row + 1);
-            for (int col = 0; col < cols; col++) {
+            auto one = [&](int col) {
                 const size_t at = (size_t) (row * cols + col);
                 const Vector own = scratch[at];
                 const int c0 = std::max(0, col - 1), c1 = std::min(cols - 1, col + 1);
@@ -1323,7 +1356,7 @@ namespace enhance {
                     }
                 }
                 if (shared >= 2) {
-                    continue;
+                    return;
                 }
                 int16_t xs[8], ys[8];
                 int n = 0;
@@ -1340,6 +1373,34 @@ namespace enhance {
                 v[at].x = xs[n / 2];
                 v[at].y = ys[n / 2];
                 changed(at);
+            };
+            int col = 0;
+            if (row > 0 && row + 1 < rows && cols > 0) {
+                one(col++);
+                // UI4: which of four blocks have fewer than two such neighbours, at once (most have more)
+                static_assert(sizeof(Vector) == 4, "four vectors in a register");
+                const __m128i zero = _mm_setzero_si128(), limit = _mm_set1_epi16((short) near);
+                for (; col + 5 <= cols; col += 4) {
+                    const Vector *const at = &scratch[(size_t) (row * cols + col)];
+                    auto load = [](const Vector *p) { return _mm_loadu_si128(reinterpret_cast<const __m128i *>(p)); };
+                    const __m128i own = load(at);
+                    __m128i shared = zero;   // minus one for each
+                    for (const ptrdiff_t line: {-(ptrdiff_t) cols, (ptrdiff_t) 0, (ptrdiff_t) cols}) {
+                        for (int c = -1; c <= 1; c++) {
+                            if (line == 0 && c == 0) continue;
+                            const __m128i d = _mm_sub_epi16(load(at + line + c), own);
+                            const __m128i far = _mm_cmpgt_epi16(_mm_max_epi16(d, _mm_sub_epi16(zero, d)), limit);
+                            shared = _mm_add_epi32(shared, _mm_cmpeq_epi32(far, zero));
+                        }
+                    }
+                    int few = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(shared, _mm_set1_epi32(-2))));
+                    for (; few != 0; few &= few - 1) {
+                        one(col + __builtin_ctz((unsigned) few));
+                    }
+                }
+            }
+            for (; col < cols; col++) {
+                one(col);
             }
         }
     }
@@ -1628,6 +1689,128 @@ namespace enhance {
         return true;
     }
 
+    namespace {
+        // UI3, settleRepeats(): is the 16x16 block at (x, y) of the picture less than `limit` from the one dx, dy pixels
+        // away? sadAt() < limit exactly, but seldom reads all rows: every fourth, then those between (on the console this
+        // is memory that has left the cache: UI3A's play-motion-real spent 20 ms a pair here)
+        inline bool looksLike(const Plane &p, int x, int y, int dx, int dy, int limit) {
+            alignas(16) uint8_t tmp[AREA_BYTES];
+            ptrdiff_t sb;
+            const uint8_t *a = p.row(y) + x, *b = area(p, x + dx, y + dy, 16, 16, tmp, sb);
+            int sum = 0;
+            for (const int from: {0, 2, 1, 3}) {
+                __m128i s = _mm_setzero_si128();
+                for (int i = from; i < 16; i += 4) {
+                    s = _mm_add_epi64(s, _mm_sad_epu8(load16(a + i * p.stride), load16(b + i * sb)));
+                }
+                sum += total(s);
+                if (sum >= limit) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    bool PairMotion::settleRepeats(int direction, const Plane &a0, const Plane &b0) {
+        Field &f = field[direction];
+        const std::vector<uint16_t> &map = detail[direction];
+        if (map.empty()) {
+            return false;
+        }
+        const Vector shared = sharedMovement(f.v);
+        auto four = [](const Vector &v) { return _mm_set1_epi32((int32_t) ((uint32_t) (uint16_t) v.y << 16 | (uint16_t) v.x)); };
+        auto size = [](__m128i d) { return _mm_max_epi16(d, _mm_sub_epi16(_mm_setzero_si128(), d)); };
+        // apart(c, v, limit) for four vectors: a bit each
+        auto apart4 = [size](__m128i c, __m128i v, int limit) {
+            const __m128i far = _mm_cmpgt_epi16(size(_mm_sub_epi16(c, v)), _mm_set1_epi16((short) limit));
+            return 15 ^ _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(far, _mm_setzero_si128())));
+        };
+        const __m128i shared4 = four(shared);
+        // what the first pass changed; the others' two common candidates have the same answer in the second
+        std::vector<uint8_t> &changed = settled[direction];
+        changed.assign(f.v.size(), 0);
+        bool any = false;
+        auto settle = [&](int row, int col, int side) {
+            const size_t i = (size_t) (row * cols + col);
+            const Vector v = f.v[i];
+            const int distance = std::abs(v.x - shared.x) + std::abs(v.y - shared.y);
+            if (map[i] < DETAILED || distance < REPEAT_NEAR) {
+                return;
+            }
+            // The shared movement, none, and what the four blocks around it do that this pass has been at. Asked of all at
+            // once (nearly every block of a moving thing ends here, and a branch for each would cost more than the test):
+            // which are another movement than the block's, and nearer to the shared one? One that is not there: its own
+            const bool beside = side < 0 ? col > 0 : col + 1 < cols, over = side < 0 ? row > 0 : row + 1 < rows;
+            const bool ahead = side < 0 ? col + 1 < cols : col > 0;
+            const Vector *line = &f.v[i] + (ptrdiff_t) side * cols;
+            const Vector candidates[8] = {shared, Vector(), beside ? (&f.v[i])[side] : v, over ? line[0] : v,
+                                          over && beside ? line[side] : v, over && ahead ? line[-side] : v, v, v};
+            const __m128i own4 = four(v), first = _mm_loadu_si128(reinterpret_cast<const __m128i *>(candidates)),
+                          second = _mm_loadu_si128(reinterpret_cast<const __m128i *>(candidates + 4));
+            auto apartFrom = [&](const __m128i &c, int limit) { return apart4(first, c, limit) | apart4(second, c, limit) << 4; };
+            auto nearer = [&](__m128i c) {
+                const __m128i away = _mm_madd_epi16(size(_mm_sub_epi16(c, shared4)), _mm_set1_epi16(1));
+                return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32(distance - REPEAT_NEAR / 2), away)));
+            };
+            int left = apartFrom(own4, REPEAT_APART) & (nearer(first) | nearer(second) << 4);
+            if (side > 0 && changed[i] == 0) {   // answered in the first pass
+                for (int k = 0; k < 2; k++) {
+                    if ((left >> k & 1) != 0) {
+                        left &= apartFrom(four(candidates[k]), 3);
+                    }
+                }
+            }
+            if (left == 0) {
+                return;
+            }
+            const int x = std::min(col * 16, w - 16), y = std::min(row * 16, h - 16);
+            const uint8_t *own = a0.row(y) + x;
+            const int near = map[i] * 3 / 4;
+            int half = -1, limit = 0;
+            while (left != 0) {
+                const Vector c = candidates[__builtin_ctz((unsigned) left)];
+                left &= apartFrom(four(c), 3);   // this one, and those that are nearly the same
+                // If c is right, does what lies at v also look like this block: the place of this picture (v - c) away?
+                // (whole pixels; almost every block of a picture without a pattern ends here: two different places differ
+                // by about 1.4 times the detail)
+                if (!looksLike(a0, x, y, (v.x - c.x) >> 1, (v.y - c.y) >> 1, near)) {
+                    continue;
+                }
+                if (half < 0) {
+                    // A movement between two half pixels never matches exactly, but one repetition away it can (34 pixels
+                    // and 6.3: -27.7, near -27.5). So as much as half a pixel costs in this block says nothing either
+                    half = std::max(sadAt<16>(own, a0.stride, a0, 2 * x + 2, 2 * y, INT_MAX),
+                                    sadAt<16>(own, a0.stride, a0, 2 * x, 2 * y + 2, INT_MAX)) / 2;
+                    const int sad = f.cost[i] * 16;
+                    limit = sad + sad / 4 + REPEAT_NOISE + half;
+                }
+                Vector r;
+                int s;
+                refineBlock(a0, b0, effort.halfPixel, x, y, vec((int) std::lround(c.x / 4.0), (int) std::lround(c.y / 4.0)), r, s);
+                if (s <= limit && apart(r, v, REPEAT_APART)
+                    && 2 * sadAt<16>(own, a0.stride, a0, 2 * x + v.x - r.x, 2 * y + v.y - r.y, INT_MAX) <= map[i] + 2 * half) {
+                    f.v[i] = r;
+                    f.cost[i] = (uint16_t) std::min(65535, s / 16);
+                    changed[i] = 1;
+                    any = true;
+                    return;
+                }
+            }
+        };
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < cols; col++) {
+                settle(row, col, -1);
+            }
+        }
+        for (int row = rows - 1; any && row >= 0; row--) {
+            for (int col = cols - 1; col >= 0; col--) {
+                settle(row, col, 1);
+            }
+        }
+        return any;
+    }
+
     // The backward vector of a block of the later picture: the reversed vector of the best matching block that moved
     // there. Where none did (something came into view), the median of those around it.
     void PairMotion::reverseForward() {
@@ -1766,6 +1949,8 @@ namespace enhance {
         scene = false;
         selectedLast = false;
         stationaryKnown = false;
+        plans[0].begun = plans[1].begun = false;
+        aheadTime = 0;
         uncertainShare = coveredShare = 1;
         if (w == 0 || !from.valid() || !to.valid() || from.width() != w || from.height() != h || to.width() != w
             || to.height() != h || fromSmall.level(1).width != w / 2 || fromSmall.level(1).height != h / 2
@@ -1814,6 +1999,14 @@ namespace enhance {
                         || (second.detailed >= ENOUGH_DETAIL && second.share >= OTHER_SCENE_ONE);
             }
         }
+        // the two directions do not know of each other: at the same time where a worker is free
+        auto settle = [&](int d) { settleRepeats(d, d == 0 ? from.p[0] : to.p[0], d == 0 ? to.p[0] : from.p[0]); };
+        if (effort.backward && split) {
+            split(2, settle);
+        } else {
+            settle(0);
+            if (effort.backward) settle(1);
+        }
         // NG18-FIX4: does the light of the whole picture change? First along the vector most blocks agree on (cheap,
         // nearly every pair stops here), then along the camera's movement found from structure alone.
         lightPair = strongLight = false;
@@ -1828,6 +2021,13 @@ namespace enhance {
                 double matched = 0;
                 cameraOf(fromSmall, toSmall, cx, cy, matched);
                 camera = agreedVector(field[0].v, vec(cx * 16, cy * 16), 16);   // exact, within 8 pixels of it
+                // UI3: a picture that repeats (louvres, blinds) also fits some repetitions away, and at that size
+                // sometimes better. The movement most detailed blocks found and match well is then the camera's (0.6
+                // and more of them; under light that pulls the vectors away at most 0.03 match)
+                const Vector shared = sharedMovement(field[0].v);
+                if (apart(shared, camera, 32) && matchedShare(shared) >= SHARED_CAMERA) {
+                    camera = shared;
+                }
                 lightShare = lightShareAlong(fromSmall.level(4), toSmall.level(4), camera);
                 if (lightShare >= LIGHT_PAIR) {
                     // a flash changes the structure too (matched 0.10 to 0.55): strong light counts without it
@@ -1891,6 +2091,17 @@ namespace enhance {
         return u;
     }
 
+    double PairMotion::matchedShare(const Vector &v) const {
+        size_t n = 0, good = 0;
+        for (size_t i = 0; i < detail[0].size(); i++) {
+            if (detail[0][i] >= DETAILED) {
+                n++;
+                good += !apart(field[0].v[i], v, 8) && field[0].cost[i] * 16 * 3 < detail[0][i];
+            }
+        }
+        return n > 0 ? (double) good / (double) n : 0;
+    }
+
     int PairMotion::detailAt(int d, int hx, int hy) const {
         const std::vector<uint16_t> &m = detail[d];
         if (m.empty()) {
@@ -1905,33 +2116,29 @@ namespace enhance {
         return field[0].v[(size_t) (clampi(y / 16, 0, rows - 1) * cols + clampi(x / 16, 0, cols - 1))];
     }
 
-    void PairMotion::findPaths(int p256) {
-        std::fill(pathCount.begin(), pathCount.end(), (uint8_t) 0);
-        for (int d = 0; d < 2; d++) {
-            const int share = d == 0 ? p256 : 256 - p256;
-            for (int row = 0; row < rows; row++) {
-                for (int col = 0; col < cols; col++) {
-                    Vector v = field[d].v[(size_t) (row * cols + col)];
-                    // half pixels: 16x16 blocks are 32 wide
-                    const int x = col * 32 + ((v.x * share) >> 8), y = row * 32 + ((v.y * share) >> 8);
-                    if (d == 1) {
-                        v = vec(-v.x, -v.y);
+    // the paths of one row of blocks of one direction (UI4: by rows; forward first, in order)
+    void PairMotion::findPaths(int p256, int d, int row) {
+        const int share = d == 0 ? p256 : 256 - p256;
+        for (int col = 0; col < cols; col++) {
+            Vector v = field[d].v[(size_t) (row * cols + col)];
+            // half pixels: 16x16 blocks are 32 wide
+            const int x = col * 32 + ((v.x * share) >> 8), y = row * 32 + ((v.y * share) >> 8);
+            if (d == 1) {
+                v = vec(-v.x, -v.y);
+            }
+            const int c1 = std::min(cols - 1, (x + 31) >> 5), r1 = std::min(rows - 1, (y + 31) >> 5);
+            for (int r = std::max(0, y >> 5); r <= r1; r++) {
+                for (int c = std::max(0, x >> 5); c <= c1; c++) {
+                    const size_t at = (size_t) (r * cols + c);
+                    Vector *list = &paths[at * PATHS];
+                    const int n = pathCount[at];
+                    int i = 0;
+                    while (i < n && apart(list[i], v, 1)) {
+                        i++;
                     }
-                    const int c1 = std::min(cols - 1, (x + 31) >> 5), r1 = std::min(rows - 1, (y + 31) >> 5);
-                    for (int r = std::max(0, y >> 5); r <= r1; r++) {
-                        for (int c = std::max(0, x >> 5); c <= c1; c++) {
-                            const size_t at = (size_t) (r * cols + c);
-                            Vector *list = &paths[at * PATHS];
-                            const int n = pathCount[at];
-                            int i = 0;
-                            while (i < n && apart(list[i], v, 1)) {
-                                i++;
-                            }
-                            if (i == n && n < PATHS) {
-                                list[n] = v;
-                                pathCount[at]++;
-                            }
-                        }
+                    if (i == n && n < PATHS) {
+                        list[n] = v;
+                        pathCount[at]++;
                     }
                 }
             }
@@ -1959,7 +2166,12 @@ namespace enhance {
             if (!apart(u, chosen, 4)) {
                 continue;
             }
-            const int map = mapOf(u);
+            const Place p(x, y, u, p256);
+            const int one = detailAt(0, p.ax, p.ay);   // nearly every block ends at the first map
+            if (one < SMALL_MAP) {
+                continue;
+            }
+            const int map = std::min(one, detailAt(1, p.bx, p.by));
             if (map < SMALL_MAP) {
                 continue;
             }
@@ -1986,9 +2198,296 @@ namespace enhance {
         return v;
     }
 
+    // One row of 16x16 output blocks: the best of the vectors whose path crosses each
+    void PairMotion::vectorsOf(int row, int p256, const Plane &a0, const Plane &b0) {
+        for (int col = 0; col < cols; col++) {
+            const size_t at = (size_t) (row * cols + col);
+            Candidates c;
+            for (int i = 0; i < pathCount[at]; i++) {
+                c.add(paths[at * PATHS + (size_t) i]);
+            }
+            if (c.n == 0) {   // nothing passes here (uncovered background): what is around
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        const size_t n = (size_t) (clampi(row + dy, 0, rows - 1) * cols
+                                                   + clampi(col + dx, 0, cols - 1));
+                        c.add(field[0].v[n]);
+                        c.add(vec(-field[1].v[n].x, -field[1].v[n].y));
+                    }
+                }
+            }
+            Vector v = c.v[0];
+            if (c.n > 1) {
+                const int x = std::min(col * 16, w - 16), y = std::min(row * 16, h - 16);
+                int best = INT_MAX;
+                for (int i = 0; i < c.n; i++) {
+                    const int s = along<16>(a0, b0, x, y, c.v[i], p256, best);
+                    if (s < best) {
+                        best = s;
+                        v = c.v[i];
+                    }
+                }
+                // a thin line over a plain background (LINE_RATIO)
+                auto detailOf = [&](const Vector &cv) {
+                    const Place p(x, y, cv, p256);
+                    return std::min(detailAt(0, p.ax, p.ay), detailAt(1, p.bx, p.by));
+                };
+                const int plainDetail = detailOf(v);
+                if (plainDetail < DETAILED) {
+                    const Vector plain = v;
+                    int bestLine = INT_MAX;
+                    for (int i = 0; i < c.n; i++) {
+                        const int d = c.v[i] == plain ? 0 : detailOf(c.v[i]);
+                        if (d < DETAILED || d <= LINE_RATIO * plainDetail) {
+                            continue;
+                        }
+                        // NG22: in a light pair the candidate's match is its shape's (its brightness offset removed),
+                        // as the light rule below judges it: moving coloured light over an object (the console's
+                        // capture-neon) left the object's own vector a large plain difference, and a vector from
+                        // plain to plain far away drew the object away
+                        int offset = 0;
+                        const int s = lightPair ? alongShape<16>(a0, b0, x, y, c.v[i], p256, offset)
+                                                : along<16>(a0, b0, x, y, c.v[i], p256, std::min(bestLine, d / LINE_MATCH));
+                        if (LINE_MATCH * s < d && s < bestLine) {
+                            bestLine = s;
+                            v = c.v[i];
+                        }
+                    }
+                }
+            }
+            if (lightPair && apart(v, camera, lightFar - 1)) {   // NG18-FIX4
+                const int x = std::min(col * 16, w - 16), y = std::min(row * 16, h - 16);
+                int offset;
+                const int camera16 = alongShape<16>(a0, b0, x, y, camera, p256, offset);
+                const int own16 = alongShape<16>(a0, b0, x, y, v, p256, offset);
+                if (4 * own16 >= 3 * camera16 - 256 || (strongLight && apart(v, camera, STRONG_FAR))) {
+                    v = camera;
+                }
+            }
+            if (effort.broadcast && !lightPair && apart(v, agreedCamera, FAR_CAMERA)) {   // NG18-FIX5
+                const int x = std::min(col * 16, w - 16), y = std::min(row * 16, h - 16);
+                Candidates near = c;
+                if (col > 0) {
+                    near.add(chosen[at - 1]);
+                }
+                if (row > 0) {
+                    near.add(chosen[at - (size_t) cols]);
+                    if (col > 0) {
+                        near.add(chosen[at - (size_t) cols - 1]);
+                    }
+                    if (col + 1 < cols) {
+                        near.add(chosen[at - (size_t) cols + 1]);
+                    }
+                }
+                Vector nearest = agreedCamera;
+                int nearSad = along<16>(a0, b0, x, y, agreedCamera, p256, INT_MAX);
+                for (int i = 0; i < near.n; i++) {
+                    if (apart(near.v[i], agreedCamera, NEAR_CAMERA)) {
+                        continue;
+                    }
+                    const int s = along<16>(a0, b0, x, y, near.v[i], p256, nearSad);
+                    if (s < nearSad) {
+                        nearSad = s;
+                        nearest = near.v[i];
+                    }
+                }
+                int offset;
+                const int near16 = alongShape<16>(a0, b0, x, y, nearest, p256, offset);
+                const int own16 = alongShape<16>(a0, b0, x, y, v, p256, offset);
+                auto mapOf = [&](const Vector &cv) {
+                    const Place p(x, y, cv, p256);
+                    return std::min(detailAt(0, p.ax, p.ay), detailAt(1, p.bx, p.by));
+                };
+                const bool object = mapOf(v) >= std::max(SMALL_MAP, SMALL_MAP_RATIO * mapOf(nearest));
+                if (!object && 4 * own16 >= 3 * near16 - 256) {
+                    v = nearest;
+                }
+            }
+            chosen[at] = v;
+        }
+    }
+
+    // One row of 8x8 blocks: which vector, and how well the pictures agree along it
+    void PairMotion::blocksOf(Plan &plan, int row, const Image &from, const Image &to) {
+        const Plane a0 = from.p[0], b0 = to.p[0];
+        const int fc = cols * 2, p256 = plan.p256;
+        const bool robustTrust = ng17Rules();
+        for (int col = 0; col < fc; col++) {
+            const int x = col * 8, y = row * 8, bc = col / 2, br = row / 2;
+            const size_t at = (size_t) (row * fc + col);
+            auto around = [&](int c, int r) -> const Vector & {
+                return chosen[(size_t) (clampi(r, 0, rows - 1) * cols + clampi(c, 0, cols - 1))];
+            };
+            Vector v = around(bc, br);
+            if (effort.broadcast) {
+                if (!stationaryKnown) {
+                    stationary[at] = sameTile<8>(a0, b0, x, y, 6)
+                                     && sameTile<4>(from.p[1], to.p[1], x / 2, y / 2, 8)
+                                     && sameTile<4>(from.p[2], to.p[2], x / 2, y / 2, 8);
+                }
+                bool still = stationary[at] != 0;
+                if (still && apart(v, vec(0, 0), 2)) {   // NG18-FIX5: does a line or a ball pass over it?
+                    const Place p(x, y, v, p256);
+                    if (std::max(detailAt(0, p.ax, p.ay), detailAt(1, p.bx, p.by)) >= PASS_MAP) {
+                        const int moving = matchedDetail8(a0, b0, x, y, v, p256);
+                        still = !(moving >= SMALL_DETAIL
+                                  && moving >= SMALL_RATIO * matchedDetail8(a0, b0, x, y, vec(0, 0), p256) + 1
+                                  && stillAgrees8(a0, x, y, v, p256) >= PASS_AGREE);
+                    }
+                }
+                plan.drawnStill[at] = still;
+                if (still) {
+                    plan.fine[at] = {};
+                    trust[at] = 16;
+                    continue;
+                }
+            }
+            int difference = INT_MAX;
+            if (effort.fine) {
+                const int sx = (col & 1) ? 1 : -1, sy = (row & 1) ? 1 : -1;
+                Candidates c;
+                c.add(v);
+                c.add(around(bc + sx, br));
+                c.add(around(bc, br + sy));
+                c.add(around(bc + sx, br + sy));
+                if (c.n > 1) {
+                    int best = INT_MAX;
+                    for (int i = 0; i < c.n; i++) {
+                        const int penalty = i == 0 ? 0 : 64;
+                        const int sad = along<8>(a0, b0, x, y, c.v[i], p256, best - penalty);
+                        if (sad + penalty < best) {
+                            // SAD only stops early for a losing candidate.
+                            best = sad + penalty;
+                            difference = sad;
+                            v = c.v[i];
+                        }
+                    }
+                    bool distinct = false;
+                    for (int i = 0; i < c.n; i++) {
+                        distinct = distinct || apart(c.v[i], v, 4);
+                    }
+                    if (distinct) {
+                        v = smallObject(a0, b0, x, y, p256, c.v, c.n, v, difference);   // NG18-FIX5
+                    }
+                }
+            }
+            plan.fine[at] = v;
+            if (difference == INT_MAX) {
+                difference = along<8>(a0, b0, x, y, v, p256, INT_MAX);
+            }
+            int mean = difference / 64;
+            // The exact match can only lower this residual. At or below
+            // TRUST_FULL, the resulting weight is already saturated.
+            // NG17: a block that moves right but changes brightness, or carries a few pixels no vector follows
+            // (rain, splashes, sparks), is trusted by its robust difference. It is drawn moved; its odd pixels
+            // come from the nearer picture (mixed()), where it used to fade in place (a double picture) or, with
+            // half of the picture so, the whole picture was a repeat.
+            if (effort.halfPixel && mean > TRUST_FULL) {
+                int robust = 0;
+                mean = std::min(mean, along8Exact(a0, b0, x, y, v, p256, robust, strongLight) / 64);
+                mean = robustTrust ? std::min(mean, robust / 64) : mean;
+            }
+            trust[at] = (uint8_t) clampi((TRUST_NONE - mean) * 16 / (TRUST_NONE - TRUST_FULL), 0, 16);
+            plan.bad += trust[at] < 8;
+        }
+    }
+
+    void PairMotion::beginPlan(Plan &plan, const Image &from, const Image &to, double phase) const {
+        plan.begun = true;
+        plan.phase = phase;
+        plan.between[0] = from.p[0].data;
+        plan.between[1] = to.p[0].data;
+        plan.p256 = clampi((int) std::lround(phase * 256), 1, 255);
+        plan.stage = Plan::Paths;
+        plan.row = 0;
+        plan.bad = 0;
+        plan.uncertain = 1;
+        plan.refused = false;
+    }
+
+    void PairMotion::planStep(Plan &plan, const Image &from, const Image &to) {
+        const double start = clockx::monotonic();
+        const Step step = plan.stage <= Plan::Lonely ? STEP_VECTORS : STEP_BLOCKS;
+        // true: the stage's last row is done
+        auto rowsOf = [&plan](int all) { return ++plan.row >= all; };
+        auto go = [&plan](Plan::Stage next) {
+            plan.stage = next;
+            plan.row = 0;
+        };
+        switch (plan.stage) {
+            case Plan::Paths:
+                if (plan.row == 0) {
+                    std::fill(pathCount.begin(), pathCount.end(), (uint8_t) 0);
+                }
+                // several: a row is short work
+                for (int i = 0; i < 8 && plan.stage == Plan::Paths; i++) {
+                    findPaths(plan.p256, plan.row / rows, plan.row % rows);
+                    if (rowsOf(2 * rows)) go(Plan::Vectors);
+                }
+                break;
+            case Plan::Vectors:
+                vectorsOf(plan.row, plan.p256, from.p[0], to.p[0]);
+                if (rowsOf(rows)) go(Plan::Lonely);
+                break;
+            case Plan::Lonely:
+                removeLonely(chosen, 4, [](size_t) {});
+                if (!effort.broadcast) {
+                    std::fill(plan.drawnStill.begin(), plan.drawnStill.end(), (uint8_t) 0);
+                }
+                go(Plan::Blocks);
+                break;
+            case Plan::Blocks:
+                blocksOf(plan, plan.row, from, to);
+                if (rowsOf(rows * 2)) go(Plan::Smooth);
+                break;
+            case Plan::Smooth:
+                stationaryKnown = effort.broadcast;
+                plan.uncertain = (double) plan.bad / (double) (4 * cols * rows);
+                plan.refused = plan.uncertain > MAX_UNCERTAIN;
+                if (!plan.refused) {
+                    smoothTrust(plan.smooth);
+                    if (effort.broadcast) {
+                        for (size_t i = 0; i < plan.drawnStill.size(); ++i) {
+                            if (plan.drawnStill[i]) plan.smooth[i] = 16;
+                        }
+                    }
+                }
+                go(Plan::Ready);
+                break;
+            case Plan::Ready:
+                break;
+        }
+        spent[step] += clockx::monotonic() - start;
+    }
+
+    class PairMotion::Ahead : public AheadWork {
+    public:
+        double seconds = 0;
+
+        Ahead(PairMotion &motion, Plan &plan, const Image &from, const Image &to, const Stop *stop)
+                : motion(motion), plan(plan), from(from), to(to), stop(stop) {}
+
+        bool more() const override {
+            return plan.begun && plan.stage != Plan::Ready && !(stop != nullptr && stop->load(std::memory_order_relaxed));
+        }
+
+        void step() override {
+            const double start = clockx::monotonic();
+            motion.planStep(plan, from, to);
+            seconds += clockx::monotonic() - start;
+        }
+
+    private:
+        PairMotion &motion;
+        Plan &plan;
+        const Image &from, &to;
+        const Stop *stop;
+    };
+
     bool PairMotion::render(const Image &from, const Image &to, double phase, const Image &out, const Stop *stop,
-                            PictureMaker *maker) {
+                            PictureMaker *maker, double next) {
         uncertainShare = 1;
+        refused = false;
         elsewhere = false;
         if (!scene || !from.valid() || !to.valid() || !out.valid() || from.width() != w || from.height() != h
             || to.width() != w || to.height() != h || out.width() != w || out.height() != h
@@ -2000,235 +2499,43 @@ namespace enhance {
         if (effort.select && effort.backward) {
             return renderSelected(from, to, phase, p256, out, stop, maker);
         }
-        const Plane a0 = from.p[0], b0 = to.p[0];
-
-        // one vector per 16x16 output block: the best of those whose path crosses it
-        lapStart = clockx::monotonic();
-        findPaths(p256);
-        for (int row = 0; row < rows; row++) {
-            for (int col = 0; col < cols; col++) {
-                const size_t at = (size_t) (row * cols + col);
-                Candidates c;
-                for (int i = 0; i < pathCount[at]; i++) {
-                    c.add(paths[at * PATHS + (size_t) i]);
-                }
-                if (c.n == 0) {   // nothing passes here (uncovered background): what is around
-                    for (int dy = -1; dy <= 1; dy++) {
-                        for (int dx = -1; dx <= 1; dx++) {
-                            const size_t n = (size_t) (clampi(row + dy, 0, rows - 1) * cols
-                                                       + clampi(col + dx, 0, cols - 1));
-                            c.add(field[0].v[n]);
-                            c.add(vec(-field[1].v[n].x, -field[1].v[n].y));
-                        }
-                    }
-                }
-                Vector v = c.v[0];
-                if (c.n > 1) {
-                    const int x = std::min(col * 16, w - 16), y = std::min(row * 16, h - 16);
-                    int best = INT_MAX;
-                    for (int i = 0; i < c.n; i++) {
-                        const int s = along<16>(a0, b0, x, y, c.v[i], p256, best);
-                        if (s < best) {
-                            best = s;
-                            v = c.v[i];
-                        }
-                    }
-                    // a thin line over a plain background (LINE_RATIO)
-                    auto detailOf = [&](const Vector &cv) {
-                        const Place p(x, y, cv, p256);
-                        return std::min(detailAt(0, p.ax, p.ay), detailAt(1, p.bx, p.by));
-                    };
-                    const int plainDetail = detailOf(v);
-                    if (plainDetail < DETAILED) {
-                        const Vector plain = v;
-                        int bestLine = INT_MAX;
-                        for (int i = 0; i < c.n; i++) {
-                            const int d = c.v[i] == plain ? 0 : detailOf(c.v[i]);
-                            if (d < DETAILED || d <= LINE_RATIO * plainDetail) {
-                                continue;
-                            }
-                            // NG22: in a light pair the candidate's match is its shape's (its brightness offset removed),
-                            // as the light rule below judges it: moving coloured light over an object (the console's
-                            // capture-neon) left the object's own vector a large plain difference, and a vector from
-                            // plain to plain far away drew the object away
-                            int offset = 0;
-                            const int s = lightPair ? alongShape<16>(a0, b0, x, y, c.v[i], p256, offset)
-                                                    : along<16>(a0, b0, x, y, c.v[i], p256, std::min(bestLine, d / LINE_MATCH));
-                            if (LINE_MATCH * s < d && s < bestLine) {
-                                bestLine = s;
-                                v = c.v[i];
-                            }
-                        }
-                    }
-                }
-                if (lightPair && apart(v, camera, lightFar - 1)) {   // NG18-FIX4
-                    const int x = std::min(col * 16, w - 16), y = std::min(row * 16, h - 16);
-                    int offset;
-                    const int camera16 = alongShape<16>(a0, b0, x, y, camera, p256, offset);
-                    const int own16 = alongShape<16>(a0, b0, x, y, v, p256, offset);
-                    if (4 * own16 >= 3 * camera16 - 256 || (strongLight && apart(v, camera, STRONG_FAR))) {
-                        v = camera;
-                    }
-                }
-                if (effort.broadcast && !lightPair && apart(v, agreedCamera, FAR_CAMERA)) {   // NG18-FIX5
-                    const int x = std::min(col * 16, w - 16), y = std::min(row * 16, h - 16);
-                    Candidates near = c;
-                    if (col > 0) {
-                        near.add(chosen[at - 1]);
-                    }
-                    if (row > 0) {
-                        near.add(chosen[at - (size_t) cols]);
-                        if (col > 0) {
-                            near.add(chosen[at - (size_t) cols - 1]);
-                        }
-                        if (col + 1 < cols) {
-                            near.add(chosen[at - (size_t) cols + 1]);
-                        }
-                    }
-                    Vector nearest = agreedCamera;
-                    int nearSad = along<16>(a0, b0, x, y, agreedCamera, p256, INT_MAX);
-                    for (int i = 0; i < near.n; i++) {
-                        if (apart(near.v[i], agreedCamera, NEAR_CAMERA)) {
-                            continue;
-                        }
-                        const int s = along<16>(a0, b0, x, y, near.v[i], p256, nearSad);
-                        if (s < nearSad) {
-                            nearSad = s;
-                            nearest = near.v[i];
-                        }
-                    }
-                    int offset;
-                    const int near16 = alongShape<16>(a0, b0, x, y, nearest, p256, offset);
-                    const int own16 = alongShape<16>(a0, b0, x, y, v, p256, offset);
-                    auto mapOf = [&](const Vector &cv) {
-                        const Place p(x, y, cv, p256);
-                        return std::min(detailAt(0, p.ax, p.ay), detailAt(1, p.bx, p.by));
-                    };
-                    const bool object = mapOf(v) >= std::max(SMALL_MAP, SMALL_MAP_RATIO * mapOf(nearest));
-                    if (!object && 4 * own16 >= 3 * near16 - 256) {
-                        v = nearest;
-                    }
-                }
-                chosen[at] = v;
-            }
+        // the vectors: begun while the picture before this one was drawn, or from the start
+        Plan &waiting = plans[1 - planned];
+        if (!waiting.begun || waiting.phase != phase || waiting.between[0] != from.p[0].data
+            || waiting.between[1] != to.p[0].data) {
+            beginPlan(waiting, from, to, phase);
+        }
+        planned = 1 - planned;
+        Plan &plan = plans[planned];
+        while (plan.stage != Plan::Ready) {
             if (stopped()) {
+                plan.begun = false;
                 return false;
             }
+            planStep(plan, from, to);
         }
-        removeLonely(chosen, 4, [](size_t) {});
-
-        lap(STEP_VECTORS);
-
-        // 8x8 blocks: which vector, and how well the pictures agree along it
-        const int fc = cols * 2, fr = rows * 2;
-        drawnStill.assign(stationary.size(), 0);
-        const bool robustTrust = ng17Rules();
-        long bad = 0;
-        for (int row = 0; row < fr; row++) {
-            for (int col = 0; col < fc; col++) {
-                const int x = col * 8, y = row * 8, bc = col / 2, br = row / 2;
-                const size_t at = (size_t) (row * fc + col);
-                auto around = [&](int c, int r) -> const Vector & {
-                    return chosen[(size_t) (clampi(r, 0, rows - 1) * cols + clampi(c, 0, cols - 1))];
-                };
-                Vector v = around(bc, br);
-                if (effort.broadcast) {
-                    if (!stationaryKnown) {
-                        stationary[at] = sameTile<8>(a0, b0, x, y, 6)
-                                         && sameTile<4>(from.p[1], to.p[1], x / 2, y / 2, 8)
-                                         && sameTile<4>(from.p[2], to.p[2], x / 2, y / 2, 8);
-                    }
-                    bool still = stationary[at] != 0;
-                    if (still && apart(v, vec(0, 0), 2)) {   // NG18-FIX5: does a line or a ball pass over it?
-                        const Place p(x, y, v, p256);
-                        if (std::max(detailAt(0, p.ax, p.ay), detailAt(1, p.bx, p.by)) >= PASS_MAP) {
-                            const int moving = matchedDetail8(a0, b0, x, y, v, p256);
-                            still = !(moving >= SMALL_DETAIL
-                                      && moving >= SMALL_RATIO * matchedDetail8(a0, b0, x, y, vec(0, 0), p256) + 1
-                                      && stillAgrees8(a0, x, y, v, p256) >= PASS_AGREE);
-                        }
-                    }
-                    drawnStill[at] = still;
-                    if (still) {
-                        fine[at] = {};
-                        trust[at] = 16;
-                        continue;
-                    }
-                }
-                int difference = INT_MAX;
-                if (effort.fine) {
-                    const int sx = (col & 1) ? 1 : -1, sy = (row & 1) ? 1 : -1;
-                    Candidates c;
-                    c.add(v);
-                    c.add(around(bc + sx, br));
-                    c.add(around(bc, br + sy));
-                    c.add(around(bc + sx, br + sy));
-                    if (c.n > 1) {
-                        int best = INT_MAX;
-                        for (int i = 0; i < c.n; i++) {
-                            const int penalty = i == 0 ? 0 : 64;
-                            const int sad = along<8>(a0, b0, x, y, c.v[i], p256, best - penalty);
-                            if (sad + penalty < best) {
-                                // SAD only stops early for a losing candidate.
-                                best = sad + penalty;
-                                difference = sad;
-                                v = c.v[i];
-                            }
-                        }
-                        bool distinct = false;
-                        for (int i = 0; i < c.n; i++) {
-                            distinct = distinct || apart(c.v[i], v, 4);
-                        }
-                        if (distinct) {
-                            v = smallObject(a0, b0, x, y, p256, c.v, c.n, v, difference);   // NG18-FIX5
-                        }
-                    }
-                }
-                fine[at] = v;
-                if (difference == INT_MAX) {
-                    difference = along<8>(a0, b0, x, y, v, p256, INT_MAX);
-                }
-                int mean = difference / 64;
-                // The exact match can only lower this residual. At or below
-                // TRUST_FULL, the resulting weight is already saturated.
-                // NG17: a block that moves right but changes brightness, or carries a few pixels no vector follows
-                // (rain, splashes, sparks), is trusted by its robust difference. It is drawn moved; its odd pixels
-                // come from the nearer picture (mixed()), where it used to fade in place (a double picture) or, with
-                // half of the picture so, the whole picture was a repeat.
-                if (effort.halfPixel && mean > TRUST_FULL) {
-                    int robust = 0;
-                    mean = std::min(mean, along8Exact(a0, b0, x, y, v, p256, robust, strongLight) / 64);
-                    mean = robustTrust ? std::min(mean, robust / 64) : mean;
-                }
-                trust[at] = (uint8_t) clampi((TRUST_NONE - mean) * 16 / (TRUST_NONE - TRUST_FULL), 0, 16);
-                bad += trust[at] < 8;
-            }
-            if ((row & 7) == 7 && stopped()) {
-                return false;
-            }
-        }
-        stationaryKnown = effort.broadcast;
-        uncertainShare = (double) bad / (double) (fc * fr);
-        if (uncertainShare > MAX_UNCERTAIN) {
+        plan.begun = false;    // used once
+        uncertainShare = plan.uncertain;
+        if (plan.refused) {
+            refused = true;
             return false;
         }
-
-        lap(STEP_BLOCKS);
-
-        smoothTrust();
-        if (effort.broadcast) {
-            for (size_t i = 0; i < drawnStill.size(); ++i) {
-                if (drawnStill[i]) smooth[i] = 16;
-            }
-        }
+        const int fc = cols * 2, fr = rows * 2;
+        lapStart = clockx::monotonic();
 
         // the picture itself
-        Painter paint{from, to, out, fine.data(), smooth.data(), drawnStill.data(), fc, fr, p256, effort, phase <= 0.5,
+        Painter paint{from, to, out, plan.fine.data(), plan.smooth.data(), plan.drawnStill.data(), fc, fr, p256, effort, phase <= 0.5,
                       clampi((int) std::lround((phase <= 0.5 ? phase : 1 - phase) * 16), 0, 8),
                       clampi((int) std::lround(phase * 16), 0, 16)};
-        const PaintJob job{from, to, out, fine.data(), smooth.data(), drawnStill.data(), fc, fr, p256, paint.farWeight,
+        PaintJob job{from, to, out, plan.fine.data(), plan.smooth.data(), plan.drawnStill.data(), fc, fr, p256, paint.farWeight,
                            paint.toWeight, paint.nearIsFrom, effort.overlap, effort.broadcast, effort.halfPixel,
                            &waited};
+        // UI4: the graphics processor needs longer for its turn than for the picture: meanwhile the next one's vectors
+        Ahead ahead(*this, plans[1 - planned], from, to, stop);
+        if (maker != nullptr && next > 0.0 && next < 1.0 && next != phase) {
+            beginPlan(plans[1 - planned], from, to, next);
+            job.ahead = &ahead;
+        }
         int token = -1;
         const PictureMaker::Made made = maker ? maker->paint(job, stop, token) : PictureMaker::Made::No;
         bool complete = made == PictureMaker::Made::Yes;
@@ -2255,6 +2562,8 @@ namespace enhance {
             maker->checked(job, token, complete);
         }
         lap(STEP_PICTURE);
+        spent[STEP_PICTURE] -= ahead.seconds;   // counted as the steps it was
+        aheadTime += ahead.seconds;
         return complete;
     }
 
@@ -2306,6 +2615,7 @@ namespace enhance {
                 uncertainShare = work.uncertain >= 0 ? (double) work.uncertain / blocks : 1.0;
                 elsewhere = true;
                 lap(STEP_PICTURE);
+                refused = work.uncertain >= 0 && uncertainShare > MAX_UNCERTAIN;
                 return uncertainShare <= MAX_UNCERTAIN;
             }
             if (made == PictureMaker::Made::Check) {
@@ -2316,13 +2626,18 @@ namespace enhance {
                 maker->checked(job, token, complete);
                 elsewhere = false;
                 lap(STEP_PICTURE);
+                refused = complete && uncertainShare > MAX_UNCERTAIN;
                 return complete && uncertainShare <= MAX_UNCERTAIN;
             }
             // No (busy, stopped): as without it
         }
         uncertainShare = selection.choose(p256, split);
         lap(STEP_VECTORS);
-        if (uncertainShare > MAX_UNCERTAIN || stopped()) {
+        if (stopped()) {
+            return false;
+        }
+        if (uncertainShare > MAX_UNCERTAIN) {
+            refused = true;
             return false;
         }
         const PaintJob job = cpuJob();

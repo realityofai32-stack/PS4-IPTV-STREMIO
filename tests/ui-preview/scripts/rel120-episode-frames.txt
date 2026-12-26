@@ -1,0 +1,22 @@
+# 1.2.0: the episode frames have the shape of the season's pictures (PREVIEW_STILLS: "" posters, 1 stills, mixed)
+wait 5
+press r1
+wait 2.5
+press down
+wait 1.5
+press x
+wait 3
+shot series
+press down
+wait 1.5
+shot episodes
+press right 3
+wait 1.5
+shot episodes-4
+press right 4
+wait 1.5
+shot episodes-last
+press r1
+wait 1.5
+shot season2
+quit

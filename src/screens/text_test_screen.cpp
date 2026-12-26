@@ -102,10 +102,10 @@ namespace {
             const float rw = 684;
             ui::label(this, "Focused / unfocused / disabled", theme::CAPTION, rx, 165, ui::Weight::SemiBold,
                       theme::textMuted());
-            addButton("Test Connection", FloatRect(rx, 200, 330, 80), true, true, true);
-            addButton("Save", FloatRect(rx + 354, 200, 330, 80), true, false, true);
-            addButton("Cancel", FloatRect(rx, 296, 330, 80), false, true, true);
-            addButton("Delete", FloatRect(rx + 354, 296, 330, 80), false, false, false);
+            addButton("Test Connection", FloatRect(rx, 200, 330, 80), true, true);
+            addButton("Save", FloatRect(rx + 354, 200, 330, 80), false, true);
+            addButton("Cancel", FloatRect(rx, 296, 330, 80), true, true);
+            addButton("Delete", FloatRect(rx + 354, 296, 330, 80), false, false);
             auto *server = new screens::FieldRow(FloatRect(rx, 392, rw, 76), "Server");
             server->setValue("http://example.com:8080");
             server->setFocused(true);
@@ -202,8 +202,8 @@ namespace {
         }
 
     private:
-        void addButton(const std::string &text, const FloatRect &rect, bool primary, bool focused, bool enabled) {
-            auto *b = new ui::Button(text, rect, primary);
+        void addButton(const std::string &text, const FloatRect &rect, bool focused, bool enabled) {
+            auto *b = new ui::Button(text, rect);
             b->setFocused(focused);
             b->setEnabled(enabled);
             add(b);

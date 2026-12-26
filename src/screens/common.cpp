@@ -1,4 +1,5 @@
 #include "common.h"
+#include "../app/stream_texts.h"
 #include "../app/stremio_account.h"
 #include "../iptv/stremio_watched.h"
 #include "../app/edition.h"
@@ -15,6 +16,9 @@
 #include "../iptv/m3u.h"
 #include "../platform/clock.h"
 #include "../platform/log.h"
+
+#include "../ui2/parts.h"
+#include "../ui2/ui2.h"
 
 #include <cmath>
 
@@ -33,12 +37,6 @@ namespace screens {
                    || s == Section::Series || s == Section::Local;
         }
 
-        // the page line's title: 34 px semibold; context and status sit on its baseline
-        const unsigned PAGE = theme::PAGE_TITLE;
-
-        float onTitleBaseline(unsigned size) {
-            return layout::HEADER_Y + std::round(0.99f * (float) (PAGE - size));
-        }
     }
 
     void setNavSections(const std::vector<Section> &sections) {
@@ -49,7 +47,7 @@ namespace screens {
         return sectionsNow();
     }
 
-    ui::NavSection navEntry(Section s) {
+    SectionEntry sectionEntry(Section s) {
         switch (s) {
             case Section::Home:
                 return {tr("nav.home"), ui::Pict::Home};
@@ -103,11 +101,9 @@ namespace screens {
         for (Section s: {Section::Search, Section::Favorites, Section::Downloads, Section::Settings}) {
             out.push_back(s);
         }
-        // NEXT3 §11 (owner): the source chip right of the icons is reachable with L1 / R1 too (only focused: the
-        // active source changes when a source is chosen in the selector Cross opens)
-        if (ui::TopNav::sourceShown()) {
-            out.push_back(Section::Source);
-        }
+        // NEXT3 §11 (owner): the source is the menu's last place, reachable with L1 / R1 too (the active source changes when
+        // one is chosen in the selector Cross opens)
+        out.push_back(Section::Source);
         return out;
     }
 
@@ -126,96 +122,29 @@ namespace screens {
         }
     }
 
-    ui::TopNav *pageNav(C2DObject *parent, Section section) {
-        const std::vector<Section> &all = sectionsNow();
-        if (section == Section::None || all.empty()) {
-            // outside a source: the V7 symbol and the hairline
-            namespace H = layout::home;
-            auto *m = new ui::BrandMark(H::BRAND_MARK_H);
-            m->setPosition(theme::SAFE_X, H::NAV_Y + std::round((H::NAV_H - H::BRAND_MARK_H) / 2));
-            parent->add(m);
-            ui::box(parent, FloatRect(theme::SAFE_X, H::HAIRLINE_Y, theme::CONTENT_W, 1), theme::divider(), 0);
-            return nullptr;
-        }
-        std::vector<ui::NavSection> tabs;
-        int current = -1;
-        for (Section s: all) {
-            if (isTab(s)) {
-                if (s == section) {
-                    current = (int) tabs.size();
-                }
-                tabs.push_back(navEntry(s));
-            }
-        }
-        auto *nav = new ui::TopNav(tabs, tr("home.search"));
-        const int n = (int) tabs.size();
-        if (current < 0) {
-            // Search, Favorites, Downloads, Settings follow the sections
-            current = section == Section::Search ? n : section == Section::Favorites ? n + 1
-                    : section == Section::Downloads ? n + 2 : section == Section::Settings ? n + 3 : -1;
-        }
-        nav->setCurrent(current);
-        nav->setClock(clockx::localTime());
-        parent->add(nav);
-        return nav;
-    }
-
     ui::Label *header(C2DObject *parent, const std::string &title, const std::string &subtitle, Section section) {
-        pageNav(parent, section);
-        const float x = theme::SAFE_X;
-        const bool tab = isTab(section) && !sectionsNow().empty();
-        auto *t = ui::label(parent, tab ? "" : title, PAGE, x, layout::HEADER_Y, ui::Weight::SemiBold);
-        t->setMaxWidth(theme::CONTENT_W);
+        // a place of the menu has its strip; a page opened from one (its own top section is none) has not
+        const auto *page = dynamic_cast<const Screen *>(parent);
+        const bool place = page != nullptr && page->navSection() != 0 && !sectionsNow().empty();
+        ui2::PageHeader *h = ui2::pageHeader(parent, place ? section : Section::None, title);
         if (!subtitle.empty()) {
-            const float sx = tab ? x : x + t->width() + layout::HEADER_CONTEXT_GAP;
-            auto *sub = ui::label(parent, subtitle, theme::LABEL, sx, onTitleBaseline(theme::LABEL), ui::Weight::Regular,
-                                  theme::textSecondary());
-            sub->setMaxWidth(std::max(0.0f, layout::SAFE_RIGHT - sx));
+            h->setSubtitle(subtitle);
         }
-        return t;
+        return h->title();
     }
 
-    HeaderContext::HeaderContext(C2DObject *parent, ui::Label *t) : title(t) {
-        lead = ui::label(parent, "", PAGE, 0, layout::HEADER_Y, ui::Weight::SemiBold, theme::textPrimary());
-        rest = ui::label(parent, "", theme::LABEL, 0, onTitleBaseline(theme::LABEL), ui::Weight::Regular,
-                         theme::textSecondary());
-    }
+    HeaderContext::HeaderContext(C2DObject *parent) : head(ui2::PageHeader::of(parent)) {}
 
-    void HeaderContext::set(const std::string &l, const std::string &r) {
-        lead->setText(l);
-        rest->setText(r);
-        // after the page's title; where the navigation names the page (no title), the context leads the line
-        const bool titled = !title->getText().empty();
-        const bool asTitle = !titled;
-        lead->setCharSize(asTitle ? PAGE : theme::BODY);
-        lead->setPosition(0, asTitle ? layout::HEADER_Y : onTitleBaseline(theme::BODY));
-        float x = titled ? title->getPosition().x + title->width() + layout::HEADER_CONTEXT_GAP : theme::SAFE_X;
-        // leaves room for a status at the right end of the line
-        const float limit = layout::SAFE_RIGHT - 340;
-        lead->setPosition(std::round(x), lead->getPosition().y);
-        lead->setMaxWidth(std::max(0.0f, limit - x));
-        float rx = l.empty() ? x : x + lead->width() + layout::HEADER_CONTEXT_GAP;
-        rest->setPosition(std::round(rx), onTitleBaseline(theme::LABEL));
-        rest->setMaxWidth(std::max(0.0f, limit - rx));
+    void HeaderContext::set(const std::string &lead, const std::string &rest) {
+        head->setSubtitle(lead + (lead.empty() || rest.empty() ? "" : "   \xC2\xB7   ") + rest);
     }
 
     ui::Label *headerStatus(C2DObject *parent) {
-        auto *l = ui::label(parent, "", theme::LABEL, 0, onTitleBaseline(theme::LABEL), ui::Weight::Regular,
-                            theme::textMuted());
-        l->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
-        l->setMaxWidth(320);
-        return l;
-    }
-
-    void breadcrumb(C2DObject *parent, Section section) {
-        pageNav(parent, section);
-    }
-
-    void bottomFade(C2DObject *parent) {
-        const float solidY = layout::BOTTOM_SOLID_Y;
-        ui::fade(parent, FloatRect(0, layout::BOTTOM_FADE_Y, theme::SCREEN_W, solidY - layout::BOTTOM_FADE_Y),
-                 theme::background(), ui::Edge::Bottom);
-        ui::box(parent, FloatRect(0, solidY, theme::SCREEN_W, theme::SCREEN_H - solidY), theme::background(), 0);
+        // at the right end of the line under the title
+        auto *s = ui::label(parent, "", theme::LABEL, 0, ui2::header::SUBTITLE_Y + 4, ui::Weight::Regular, theme::textMuted());
+        s->setAlign(ui::Align::Right, layout::SAFE_RIGHT);
+        s->setMaxWidth(500);
+        return s;
     }
 
     std::shared_ptr<const iptv::SeriesInfo> episodeCatalog(App &app, const VodItem &episode) {
@@ -262,12 +191,12 @@ namespace screens {
     }
 
     void layoutButtons(ui::Button *const *buttons, int count, float x, float y, float room) {
-        namespace D = layout::detail;
+        namespace D = layout::buttons;
         float total = 0;
         for (int i = 0; i < count; i++) {
-            total += buttons[i]->fitWidth(D::BUTTON_MIN_W, D::BUTTON_MAX_W) + (i > 0 ? D::BUTTON_GAP : 0);
+            total += buttons[i]->fitWidth(D::MIN_W, D::MAX_W) + (i > 0 ? D::GAP : 0);
         }
-        const float gaps = D::BUTTON_GAP * (float) std::max(0, count - 1);
+        const float gaps = D::GAP * (float) std::max(0, count - 1);
         // too wide together (long translations): each gives up its share and its caption gets smaller
         const float scale = total > room ? (room - gaps) / (total - gaps) : 1;
         for (int i = 0; i < count; i++) {
@@ -275,14 +204,8 @@ namespace screens {
                 buttons[i]->setWidth(std::floor(buttons[i]->getSize().x * scale));
             }
             buttons[i]->setPosition(x, y);
-            x += buttons[i]->getSize().x + D::BUTTON_GAP;
+            x += buttons[i]->getSize().x + D::GAP;
         }
-    }
-
-    void posterFrame(C2DObject *parent, const FloatRect &r) {
-        auto *frame = ui::box(parent, r, theme::none(), theme::RADIUS);
-        frame->setOutlineColor(theme::divider());
-        frame->setOutlineThickness(1.5f);
     }
 
     void hudShade(C2DObject *parent, float height, float solid, bool top) {
@@ -298,12 +221,23 @@ namespace screens {
     }
 
     ui::HintBar *hintBar(C2DObject *parent, const Hints &hints, bool rule) {
+        // no hairline; beside the menu strip on the pages that have it, over what scrolls below them
+        const ui2::PageHeader *head = ui2::PageHeader::of(parent);
+        const bool strip = head != nullptr && head->strip();
         if (rule) {
-            // the hairline above the hints (pages; not over video)
-            ui::box(parent, FloatRect(theme::SAFE_X, layout::HINTS_RULE_Y, theme::CONTENT_W, 1), theme::divider(), 0);
+            const float left = strip ? ui2::menu::STRIP_W : 0;
+            parent->add(new ui::Ground(FloatRect(left, layout::HINTS_RULE_Y, theme::SCREEN_W - left, theme::SCREEN_H - layout::HINTS_RULE_Y)));
         }
         auto *bar = new ui::HintBar();
-        bar->setOwner(parent);   // screens pass themselves: the bar's actions are the screen's keyboard shortcuts
+        bar->setOwner(parent);
+        if (strip) {
+            bar->setPosition(ui2::header::X, bar->getPosition().y);
+            bar->setSize(ui2::header::W, bar->getSize().y);
+            bar->setHidden([](const ui::Hint &h) {   // the strip shows the places; Circle leads to the start as ever
+                return h.action == A::Tabs || h.text.empty()
+                       || (h.action == A::Back && (h.text == tr("common.back") || h.text == tr("common.exit")));
+            });
+        }
         bar->setHints(hints);
         parent->add(bar);
         return bar;
@@ -415,13 +349,14 @@ namespace screens {
     }
 
     FieldRow::FieldRow(const FloatRect &rect, const std::string &caption) : RectangleShape(rect) {
-        setCornersRadius(theme::RADIUS_SMALL);
-        setCornerPointCount(8);
-        captionLabel = ui::label(this, caption, theme::BODY, 28, ui::Label::centerOffset(theme::BODY, rect.height),
-                                 ui::Weight::SemiBold, theme::textSecondary());
-        valueLabel = ui::label(this, "", theme::BODY, 360, ui::Label::centerOffset(theme::BODY, rect.height));
-        valueLabel->setMaxWidth(rect.width - 360 - 28);
-        setFocused(false);
+        // the caption over the field
+        namespace F = ui2::form;
+        setFillColor(theme::none());
+        captionLabel = ui::label(this, caption, theme::LABEL, 0, 0, ui::Weight::Regular, theme::textSecondary());
+        field = ui::box(this, FloatRect(0, F::CAPTION_H, rect.width, F::FIELD_H), theme::surface(), theme::corner());
+        field->setOutlineColor(theme::accent());
+        valueLabel = ui::label(field, "", theme::BODY, 24, ui::Label::centerOffset(theme::BODY, F::FIELD_H));
+        valueLabel->setMaxWidth(rect.width - 60);
     }
 
     void FieldRow::setValue(const std::string &value, bool placeholder) {
@@ -434,10 +369,9 @@ namespace screens {
     }
 
     void FieldRow::setFocused(bool focused) {
-        setFillColor(focused ? theme::cardHover() : theme::surface());
-        setOutlineColor(theme::accent());
-        setOutlineThickness(focused ? theme::FOCUS_BORDER : 0);
-        captionLabel->setColor(focused ? theme::textPrimary() : theme::textSecondary());
+        field->setFillColor(focused ? theme::focus() : theme::surface());
+        field->setOutlineThickness(focused ? theme::ROW_FOCUS_BORDER : 0);
+        captionLabel->setColor(focused ? theme::textStrong() : theme::textSecondary());
     }
 }
 
@@ -466,31 +400,38 @@ namespace screens {
         return c;
     }
 
-    int bestTorrent(App &app, const std::vector<sources::StreamOption> &options, double runtimeSeconds) {
-        for (size_t i: streamchoice::order(options, sourceContext(app, runtimeSeconds))) {
-            if (i < options.size() && options[i].isTorrent()) {
-                return (int) i;
-            }
-        }
-        return -1;
+    bool downloadable(const sources::StreamOption &o) {
+        return o.isTorrent() || linkdesk::savable(o);
     }
 
-    dl::Item torrentDownload(App &app, dl::Item base, const sources::StreamOption &o, double runtimeSeconds) {
+    bool anyDownloadable(const std::vector<sources::StreamOption> &options) {
+        return std::any_of(options.begin(), options.end(), downloadable);
+    }
+
+    dl::Item sourceDownload(App &app, dl::Item base, const sources::StreamOption &o, double runtimeSeconds) {
         const sourceinfo::Info info = sourceinfo::describe(o, sourceContext(app, runtimeSeconds), nullptr, true);
         base.sourceLabel = info.title.substr(0, 300);
         base.sourceDetail = info.detail.substr(0, 300);
         base.profileId = iptv::ADDON_LIBRARY_ID;
         base.profileName = app.session().profile.name;
-        base.torrent = torrent::canonicalMagnet(o.torrent, true);
-        base.torrentFile = o.torrent.fileIdx;
-        base.torrentName = !o.torrent.filename.empty() ? o.torrent.filename : o.filename;
-        // the container the file name says (mpv reads the file's own format either way)
-        std::string ext;
-        size_t dot = base.torrentName.rfind('.');
-        if (dot != std::string::npos) {
-            ext = base.torrentName.substr(dot + 1);
+        std::string file = o.filename;
+        if (o.isTorrent()) {
+            base.torrent = torrent::canonicalMagnet(o.torrent, true);
+            base.torrentFile = o.torrent.fileIdx;
+            base.torrentName = !o.torrent.filename.empty() ? o.torrent.filename : o.filename;
+            file = base.torrentName;
+        } else {
+            base.link = linkdesk::markOf(o);
+            app.downloadLinks().keep(dl::makeKey(base.profileId, base.kind, base.contentId), base.link, linkdesk::linkOf(o));
+            if (file.rfind('.') == std::string::npos) {
+                file = o.url.substr(0, o.url.find_first_of("?#"));
+                file = file.substr(file.rfind('/') + 1);
+            }
         }
-        base.extension = dl::sanitizeExtension(ext.empty() ? "mkv" : ext);
+        // the container the file name says (mpv reads the file's own format either way)
+        const size_t dot = file.rfind('.');
+        const std::string ext = dot == std::string::npos ? "" : dl::sanitizeExtension(file.substr(dot + 1));
+        base.extension = (o.isTorrent() ? !ext.empty() : linkdesk::isVideoExtension(ext)) ? ext : "mkv";
         return base;
     }
 
@@ -577,7 +518,7 @@ namespace screens {
         std::string subsPref = tracks::normalizeLanguage(subPref);
         bool dub = false, subs = false;
         for (const auto &o: u.options) {
-            quality::Advertised a = quality::parse(o.name, o.description, o.filename);
+            quality::Advertised a = streamtexts::parse(o.name, o.description, o.filename);
             dub |= !audioPref.empty() && std::find(a.languages.begin(), a.languages.end(), audioPref) != a.languages.end();
             subs |= !subsPref.empty() && std::find(a.subtitleLanguages.begin(), a.subtitleLanguages.end(), subsPref)
                                          != a.subtitleLanguages.end();
@@ -604,17 +545,6 @@ namespace screens {
 }
 
 namespace screens {
-
-    // of the video itself: motion smoothing raises mpv's own estimate
-    static double sourceFps(const StreamInfo &si) {
-        return si.containerFps > 0 ? si.containerFps : enhance::Control::get().stats().sourceFps;
-    }
-
-    static const char *hardwareGuardNote = nullptr;
-
-    void setHardwareGuardNote(const char *key) {
-        hardwareGuardNote = key;
-    }
 
     static std::function<std::string()> gpuNote;
 
@@ -657,32 +587,6 @@ namespace screens {
         return text;
     }
 
-    std::string decoderInfo(const StreamInfo &si) {
-        hwdec::Status st = hwdec::Broker::get().status();
-        if (si.ps4HardwareDecoder() && st.active && st.sessionPictures > 0) {
-            // At depth 4 the call returns before the picture is decoded: its own time says nothing. How much of a
-            // picture's time the decoder takes shows whether it keeps up (100 %: it cannot).
-            const double fps = sourceFps(si);
-            std::string text = fps > 0 ? tr("info.decoder_hw", {std::to_string(st.pipeline), diag::format("%.0f", st.recentMs * fps / 10)})
-                                       : tr("info.decoder_hw_short", {std::to_string(st.pipeline), diag::format("%.1f", st.recentMs)});
-            if (st.extended) {
-                text += "  \xC2\xB7  " + tr("info.decoder_extended");
-            }
-            if (st.sessionErrors > 0) {
-                text += "  \xC2\xB7  " + tr("info.decoder_errors", {std::to_string(st.sessionErrors)});
-            }
-            return text;
-        }
-        std::string text = tr("info.decoder_sw");
-        if (st.built && !st.enabled && hardwareGuardNote != nullptr) {
-            text += "  \xC2\xB7  " + tr(hardwareGuardNote);
-        } else if (st.built && st.enabled && st.lastReason != hwdec::Reason::None) {
-            text += "  \xC2\xB7  " + tr(hwdec::reasonKey(st.lastReason), {std::to_string(st.refs),
-                                                                        diag::format("%d.%d", st.level / 10, st.level % 10)});
-        }
-        return text;
-    }
-
     static std::string idleText(enhance::Idle idle) {
         switch (idle) {
             case enhance::Idle::Format: return tr("enhance.idle.format");
@@ -702,17 +606,6 @@ namespace screens {
         return tr(q == enhance::Quality::High ? "enhance.quality.high"
                                               : q == enhance::Quality::Medium ? "enhance.quality.medium"
                                                                               : "enhance.quality.low");
-    }
-
-    bool infoLineInEdition(const char *key) {
-        const std::string k = key;
-        if (k == "info.enhance") {
-            return edition::has(edition::Feature::PictureRestoration);
-        }
-        if (k == "info.smooth" || k == "info.smooth_load") {
-            return edition::has(edition::Feature::MotionSmoothing);
-        }
-        return true;
     }
 
     std::string processingInfo() {
@@ -784,59 +677,12 @@ namespace screens {
                + engineText(e);
     }
 
-    std::string smoothingLoad() {
-        enhance::Stats e = enhance::Control::get().stats();
-        if (e.wanted.smooth == enhance::Smooth::Off || !e.running || e.pair.count() == 0) {
-            return "-";
-        }
-        std::string text = tr("enhance.load", {diag::format("%.0f", e.load * 100), std::to_string(e.threads),
-                                               diag::format("%.0f", e.pair.percentile(0.5)),
-                                               diag::format("%.0f", e.pair.percentile(0.95)), std::to_string(e.waits)});
-        if (e.lateReplaced > 0) {   // NG28-FIX1 (pull_clock.h)
-            text += "  \xC2\xB7  " + tr("enhance.late_replaced", {std::to_string(e.lateReplaced)});
-        }
-        return text;
-    }
-
-    // NG28-FIX1: mpv's dropped pictures, with those that came soon after a wait for motion smoothing
-    // NG28FIX1K2: and a film that plays slower than real time (StreamInfo::realtime), which drops alone never showed
-    std::string droppedText(const StreamInfo &si) {
-        const enhance::Stats e = enhance::Control::get().stats();
-        std::string text = e.dropsAfterWait > 0
-                ? tr("info.dropped_value_waits", {std::to_string(si.droppedFrames), std::to_string(si.decoderDrops),
-                                                  std::to_string(e.dropsAfterWait)})
-                : tr("info.dropped_value", {std::to_string(si.droppedFrames), std::to_string(si.decoderDrops)});
-        if (si.realtimeWindows > 0 && si.realtime < StreamInfo::REALTIME_SLOW) {
-            text += "  \xC2\xB7  " + tr("info.realtime_slow", {diag::format("%.0f", 100 * si.realtime)});
-        }
-        return text;
-    }
-
     std::string audioDelayText(int ms) {
         if (ms == 0) {
             return tr("audio.delay_none");
         }
         return tr(ms > 0 ? "audio.delay_later" : "audio.delay_earlier",
                   {std::string(ms > 0 ? "+" : "\xE2\x88\x92") + std::to_string(ms > 0 ? ms : -ms)});
-    }
-
-    std::string audioOutputInfo(const StreamInfo &si, const audiofx::Plan &plan) {
-        if (si.audioOutput.empty() || si.outputChannels <= 0) {
-            return "-";
-        }
-        std::string text = tr("info.output_pcm", {tracks::channelsName(si.outputChannels), std::to_string(si.outputRate)});
-        if (si.channels > si.outputChannels) {
-            text += "  \xC2\xB7  " + tr(plan.downmix ? "info.output_downmix_safe" : "info.output_downmix",
-                                         {tracks::channelsName(si.channels)});
-        }
-        // NG21: what V7 does to the sound (player/audio_fx.h)
-        if (plan.dialogue) {
-            text += "  \xC2\xB7  " + tr("settings.dialogue");
-        }
-        if (plan.night) {
-            text += "  \xC2\xB7  " + tr("settings.night");
-        }
-        return text;
     }
 
     std::string bitrateText(double bps) {
@@ -895,140 +741,60 @@ namespace screens {
         return "";
     }
 
-    void addBufferingRows(std::vector<std::pair<std::string, std::string>> &rows, const Playback &pb) {
-        const std::string dot = "  \xC2\xB7  ";
+    std::vector<std::pair<std::string, std::string>> playbackBrief(const Playback &pb) {
         const StreamInfo &si = pb.info();
-        const bufferpolicy::Adaptive &b = pb.buffering();
-        std::string buffer = tr("info.buffer_ahead", {diag::format("%.1f", std::max(0.0, si.cacheSeconds))});
-        // the source's measured rate (the video's own is the bitrate row)
-        if (b.kind() != bufferpolicy::Kind::Local && b.inputBits() >= 50000) {
-            buffer += dot + tr("info.buffer_rates", {diag::format("%.1f", b.inputBits() / 1e6)});
-        }
-        rows.push_back({tr("info.buffer"), buffer});
-        const bufferpolicy::Cause now = b.cause();
-        std::string waits = b.waits() == 0 ? tr("info.buffer_no_waits")
-                          : tr("info.buffer_waits", {std::to_string(b.waits()), diag::format("%.0f", b.waitedSeconds())})
-                            + dot + tr(bufferpolicy::causeKey(b.lastWaitCause()));
-        if (now != bufferpolicy::Cause::None && now != b.lastWaitCause()) {
-            waits += dot + tr(bufferpolicy::causeKey(now));
-        }
-        rows.push_back({tr("info.buffer_waits_title"), waits});
-    }
-
-    std::vector<std::pair<std::string, std::string>> playbackSummary(const StreamInfo &si, const audiofx::Plan &plan) {
-        const std::string dot = "  \xC2\xB7  ";
-        const std::string none = tr("info.not_yet");
+        const std::string dot = "  \xC2\xB7  ", arrow = " \xE2\x86\x92 ", none = "\xE2\x80\x93";
         std::vector<std::pair<std::string, std::string>> rows;
-        // the picture: as decoded (exact)
-        std::string video = none;
+        const auto row = [&rows, &none](const char *key, const std::string &value) { rows.push_back({tr(key), value.empty() ? none : value}); };
+        std::string text;
         if (si.width > 0 && si.height > 0) {
-            video = std::to_string(si.width) + " \xC3\x97 " + std::to_string(si.height);
-            if (!si.videoCodec.empty()) {
-                video += dot + videoCodecName(si.videoCodec);
-            }
-            const std::string depth = bitDepth(si.pixelFormat);
-            if (!depth.empty()) {
-                video += dot + depth;
-            }
+            text = std::to_string(si.width) + " \xC3\x97 " + std::to_string(si.height);
+            text += si.videoCodec.empty() ? "" : dot + videoCodecName(si.videoCodec);
         }
-        rows.push_back({tr("info.video"), video});
-        // the frame rate: as the file states it, or mpv's estimate; with motion smoothing, the measured output rate
-        std::string rate = none;
+        row("info.video", text);
         const enhance::Stats e = enhance::Control::get().stats();
-        if (si.containerFps > 0) {
-            rate = fpsText(si.containerFps);
-        } else if (e.sourceFps > 0 || si.fps > 0) {
-            rate = tr("info.estimated", {fpsText(e.sourceFps > 0 ? e.sourceFps : si.fps)});
-        }
+        const double fps = si.containerFps > 0 ? si.containerFps : e.sourceFps > 0 ? e.sourceFps : si.fps;
+        text = fps > 0 ? fpsText(std::round(fps * 100) / 100) : "";
         if (edition::has(edition::Feature::MotionSmoothing) && e.running && e.idle == enhance::Idle::None
             && e.wanted.smooth != enhance::Smooth::Off && e.outputFps > 0) {
-            rate += " \xE2\x86\x92 " + tr("info.measured", {fpsText(e.outputFps)});
+            text += arrow + fpsText(std::round(e.outputFps));
         }
-        rows.push_back({tr("info.frame_rate"), rate});
-        // the bitrate: mpv measures it from the packets that arrive
-        rows.push_back({tr("info.bitrate_short"), si.videoBitrate > 0 ? tr("info.measured", {bitrateText(si.videoBitrate)}) : none});
-        // dynamic range and how it is shown
-        const std::string colour = colourInfo(si);
-        rows.push_back({tr("info.dynamic_range"), colour == "-" ? none : colour});
-        // the sound: the source, then what the console receives when it differs
-        std::string audio = none;
-        if (!si.audioCodec.empty()) {
-            audio = audioCodecName(si.audioCodec);
-            if (si.channels > 0) {
-                audio += dot + tracks::channelsName(si.channels);
-            }
-            if (si.sampleRate > 0) {
-                audio += dot + diag::format("%g kHz", si.sampleRate / 1000.0);   // i18n-exempt: a unit (48 kHz, 44.1 kHz)
-            }
-            if (si.outputChannels > 0 && si.channels > si.outputChannels) {
-                audio += " \xE2\x86\x92 " + tracks::channelsName(si.outputChannels);
-            }
+        row("info.frame_rate", text);
+        // i18n-exempt-begin: names of formats
+        const std::string depth = bitDepth(si.pixelFormat);
+        text = si.videoCodec.empty() ? "" : si.dolbyVision >= 0 ? "Dolby Vision" : si.transfer == "pq" ? "HDR10" : si.transfer == "hlg" ? "HLG" : "SDR";
+        // i18n-exempt-end
+        row("ui2.info.colour", text + (text.empty() || depth.empty() ? "" : dot + depth));
+        text = si.audioCodec.empty() ? "" : audioCodecName(si.audioCodec);
+        if (!text.empty() && si.channels > 0) {
+            text += dot + tracks::channelsName(si.channels);
+            text += si.outputChannels > 0 && si.channels > si.outputChannels ? arrow + tracks::channelsName(si.outputChannels) : "";
         }
-        rows.push_back({tr("info.audio"), audio});
-        // the decoder: only the kind (its timing is an engineering detail)
-        hwdec::Status st = hwdec::Broker::get().status();
-        std::string decoder = si.videoCodec.empty() ? none
-                            : si.ps4HardwareDecoder() && st.active ? tr("info.decoder_hw_plain") : tr("info.decoder_sw");
-        rows.push_back({tr("info.decoder"), decoder});
-        // Premium: what its processing does now (not only what is set)
-        if (edition::has(edition::Feature::PictureRestoration)) {
-            std::string picture = tr("enhance.picture.original");
-            if (e.wanted.restore && !e.wanted.restoreAlways && !e.restoreSource) {
-                picture = tr("enhance.restore.source");   // NATIVE5 Auto
-            } else if (e.wanted.restore && e.idle == enhance::Idle::Unavailable) {
-                picture += dot + idleText(e.idle);
-            } else if (e.wanted.restore && e.running) {
-                picture = e.idle == enhance::Idle::Paused ? idleText(e.idle)
-                        : e.restoreYielded ? tr("enhance.restore.yielded")
-                        : e.restored == 0 && e.clean == 0 && e.unrestored > 0 ? picture + dot + (tr("enhance.restore.needs_gpu") + gpuWhy())
-                        : e.clean > 0 && !e.strength.any() ? tr("enhance.restore.clean") : tr("enhance.restore.on");
-            }
-            rows.push_back({tr("info.picture"), picture});
+        row("info.audio", text);
+        const hwdec::Status st = hwdec::Broker::get().status();
+        row("info.decoder", si.videoCodec.empty() ? "" : tr(si.ps4HardwareDecoder() && st.active ? "info.decoder_hw_plain" : "info.decoder_sw"));
+        // what the video needs, and what the connection brings
+        row("info.bitrate_short", si.videoBitrate > 0 ? bitrateText(si.videoBitrate) : "");
+        const bufferpolicy::Adaptive &b = pb.buffering();
+        if (b.kind() != bufferpolicy::Kind::Local) {
+            row("info.network", b.inputBits() >= 50000 ? bitrateText(b.inputBits()) : "");
         }
-        if (edition::has(edition::Feature::MotionSmoothing)) {
-            std::string smooth = tr("enhance.smooth.off");
-            if (e.wanted.smooth != enhance::Smooth::Off) {
-                smooth = !e.running && e.idle != enhance::Idle::Unavailable ? tr(enhance::smoothKey(e.wanted.smooth))
-                       : e.idle != enhance::Idle::None ? tr("enhance.smooth.off") + dot + idleText(e.idle)
-                       : tr(enhance::smoothKey(e.wanted.smooth)) + dot + tr("info.smooth_active") + engineText(e);
-            }
-            rows.push_back({tr("info.smooth"), smooth});
-        }
-        // the sound chain's own processing, when it is on
-        if (plan.dialogue || plan.night) {
-            std::string fx;
-            if (plan.dialogue) {
-                fx = tr("settings.dialogue");
-            }
-            if (plan.night) {
-                fx += (fx.empty() ? "" : dot) + tr("settings.night");
-            }
-            rows.push_back({tr("info.sound"), fx});
-        }
+        row("info.buffer", tr("info.buffer_ahead", {diag::format("%.0f", std::max(0.0, si.cacheSeconds))}));
         return rows;
     }
 
-    RectangleShape *InfoPanel::build(C2DObject *parent, float x, float y, bool rightEdge) {
-        alignRight = rightEdge;
-        right = x;
-        box = ui::box(parent, FloatRect(rightEdge ? x - W : x, y, W, 200), theme::overlayPanel(), theme::RADIUS);
-        ui::label(box, tr("info.title"), theme::HEADING, PAD, 28, ui::Weight::SemiBold);
+    RectangleShape *InfoPanel::build(C2DObject *parent, float x, float y) {
+        namespace H = ui2::hud;
+        box = ui2::appear(parent, FloatRect(x, y, H::INFO_W, 200), theme::surface(), 0, -14);
+        ui::label(box, tr("info.title"), theme::BODY, H::INFO_PAD, 16 + ui::Label::centerOffset(theme::BODY, H::INFO_TITLE_H), ui::Weight::SemiBold, theme::textSecondary());
         for (int i = 0; i < ROWS; i++) {
-            names[i] = ui::label(box, "", theme::LABEL, PAD, TOP + PITCH * (float) i, ui::Weight::Regular, theme::textMuted());
-            names[i]->setMaxWidth(NAME_W - 16);
-            values[i] = ui::label(box, "", theme::LABEL, PAD + NAME_W, TOP + PITCH * (float) i, ui::Weight::SemiBold,
-                                  theme::textPrimary());
-            values[i]->setMaxWidth(W - PAD - NAME_W - PAD);
+            const float at = 16 + H::INFO_TITLE_H + H::INFO_ROW * (float) i + ui::Label::centerOffset(theme::LABEL, H::INFO_ROW);
+            names[i] = ui::label(box, "", theme::LABEL, H::INFO_PAD, at, ui::Weight::Regular, theme::textMuted());
+            values[i] = ui::label(box, "", theme::LABEL, 0, at, ui::Weight::SemiBold, theme::textPrimary());
+            values[i]->setAlign(ui::Align::Right, H::INFO_W - H::INFO_PAD);
+            values[i]->setMaxWidth(H::INFO_W - 2 * H::INFO_PAD - 200);
         }
-#ifdef PS4IPTV_ENGINEERING
-        // the detailed counters: a second column (engineering builds only)
-        ui::label(box, tr("info.engineering"), theme::LABEL, W, 36, ui::Weight::SemiBold, theme::accentText());
-        detail = ui::label(box, "", theme::LABEL - 2, W, TOP, ui::Weight::Regular, theme::textSecondary());
-        detail->setMaxWidth(DETAIL_W - PAD);
-        detail->setMaxLines(26);
-#endif
-        box->setVisibility(Visibility::Hidden);
-        fit();
+        ui2::show(box, false);
         return box;
     }
 
@@ -1038,26 +804,6 @@ namespace screens {
             names[i]->setText(i < shown ? rows[(size_t) i].first : "");
             values[i]->setText(i < shown ? rows[(size_t) i].second : "");
         }
-        fit();
-    }
-
-#ifdef PS4IPTV_ENGINEERING
-    void InfoPanel::setDetail(const std::string &text) {
-        detail->setText(text);
-        fit();
-    }
-#endif
-
-    void InfoPanel::fit() {
-        float h = TOP + PITCH * (float) shown + 12;
-        float w = W;
-        if (detail != nullptr) {
-            h = std::max(h, TOP + detail->height() + 28);
-            w = W + DETAIL_W;
-        }
-        box->setSize(w, h);
-        if (alignRight) {
-            box->setPosition(right - w, box->getPosition().y);
-        }
+        box->setSize(ui2::hud::INFO_W, 16 + ui2::hud::INFO_TITLE_H + ui2::hud::INFO_ROW * (float) shown + 24);
     }
 }

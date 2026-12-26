@@ -219,6 +219,7 @@ namespace iptv {
     // used in testing) only send duration, rating, images and stream info.
     struct MovieInfo {
         std::string streamId;
+        std::string name;            // "" unless the source's details carry it (Stremio)
         std::string plot;
         std::string genre;
         std::string director;

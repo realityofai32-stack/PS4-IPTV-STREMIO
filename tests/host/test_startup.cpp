@@ -367,7 +367,10 @@ TEST(startup_log_never_carries_file_content) {
     CHECK(from > 0 && from < lines.size());
     bool sawPrevious = false;
     for (size_t i = from; i < lines.size(); i++) {
-        const std::string &l = lines[i];
+        // without its own time stamp: at 1798080357 s it held "8080" by itself (2026-12-24)
+        const size_t stamp = lines[i].find("] ");
+        CHECK(lines[i][0] == '[' && stamp != std::string::npos);
+        const std::string l = lines[i].substr(stamp == std::string::npos ? 0 : stamp + 2);
         for (const char *secret: {"exampleuser", "examplepass", "example.com", "exampletoken", "http", "://", "@",
                                   "1a79", "1A:79", "/usb0", "Family", "Kids", "get.php", "8080"}) {
             if (l.find(secret) != std::string::npos) {

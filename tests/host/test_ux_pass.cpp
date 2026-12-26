@@ -1,5 +1,4 @@
-// The v7-ux-3 pass: the shared choice picker's logic (ui/choice_model.h) with DS4 buttons and keyboard keys, the focus
-// states (ui/focus_style.h: one strong focus owner, primary-but-unfocused never looks focused) and the Home
+// The v7-ux-3 pass: the shared choice picker's logic (ui/choice_model.h) with DS4 buttons and keyboard keys and the Home
 // "Remove from Recently Watched" action (LibraryStore::removeFromRecentlyWatched: only history, never progress /
 // favorites / Continue Watching; first / middle / last card; the row re-indexing after a removal).
 
@@ -10,11 +9,9 @@
 #include "../../src/platform/input_actions.h"
 #include "../../src/storage/library_store.h"
 #include "../../src/ui/choice_model.h"
-#include "../../src/ui/focus_style.h"
 
 using ui::ChoiceModel;
 using iptv::ContentType;
-namespace F = ui::focus;
 
 namespace {
     InputEvent pad(PadButton b, bool repeat = false) {
@@ -95,108 +92,6 @@ TEST(picker_keyboard_navigation) {
     CHECK(b.apply(key(kbd::Key::Backspace)) == ChoiceModel::Result::Cancelled);
     // the picker's hints (Confirm / Back) have keys on both devices
     CHECK(actions::hasKeyboard(actions::Action::Confirm) && actions::hasKeyboard(actions::Action::Back));
-}
-
-TEST(focus_only_the_focused_control_is_strong) {
-    const F::Role roles[] = {F::Role::Primary, F::Role::Secondary, F::Role::Danger, F::Role::Chip, F::Role::NavTab,
-                             F::Role::Icon, F::Role::Row};
-    for (F::Role r: roles) {
-        for (int focused = 0; focused < 2; focused++) {
-            for (int selected = 0; selected < 2; selected++) {
-                for (int enabled = 0; enabled < 2; enabled++) {
-                    F::Look l = F::look(r, focused, selected, enabled);
-                    CHECK(l.strong == (focused && enabled));
-                    // the strongest treatments belong to the focused control only
-                    if (!l.strong) {
-                        CHECK(!l.ring && l.fill != F::Fill::FocusTint && l.fill != F::Fill::LightFocus);
-                        CHECK(l.edge != F::Edge::Accent && l.text != F::Text::OnAccent);
-                    }
-                    CHECK(!(l.ring && l.frame));   // a control has the ring or its quiet edge, never both
-                }
-            }
-        }
-    }
-    // the strong look is visibly different from every rest look of the same control
-    for (F::Role r: roles) {
-        F::Look on = F::look(r, true);
-        F::Look rest = F::look(r, false);
-        F::Look selected = F::look(r, false, true);
-        CHECK(on.fill != rest.fill || on.edge != rest.edge || on.ring != rest.ring);
-        CHECK(on.fill != selected.fill || on.edge != selected.edge || on.ring != selected.ring);
-    }
-}
-
-TEST(focus_primary_but_unfocused_is_restrained) {
-    // the V7 design: the primary action is the light button at rest; the focus is the accent ring, on any control
-    F::Look play = F::look(F::Role::Primary, false);
-    CHECK(play.fill == F::Fill::Light && play.text == F::Text::OnLight && !play.ring && !play.strong);
-    F::Look details = F::look(F::Role::Secondary, false);
-    CHECK(details.fill == F::Fill::SurfaceElevated && details.frame && play.fill != details.fill);
-    F::Look playFocused = F::look(F::Role::Primary, true);
-    CHECK(playFocused.fill == F::Fill::LightFocus && playFocused.ring && playFocused.strong);
-    // "one light": every focused button, tab, icon and row has the accent ring and no accent fill
-    for (F::Role r: {F::Role::Primary, F::Role::Secondary, F::Role::Chip, F::Role::NavTab, F::Role::Icon,
-                     F::Role::Row}) {
-        F::Look l = F::look(r, true);
-        CHECK(l.ring && l.fill != F::Fill::Accent && !l.frame);
-    }
-    CHECK(F::look(F::Role::Danger, true).fill == F::Fill::Danger);
-    CHECK(F::look(F::Role::Row, true).edge == F::Edge::Accent);
-    // a selected tab / row (the open category while the focus is elsewhere) is restrained: no ring
-    CHECK(F::look(F::Role::Chip, false, true).edge == F::Edge::Underline);
-    CHECK(F::look(F::Role::Row, false, true).edge == F::Edge::Muted);
-    F::Look section = F::look(F::Role::NavTab, false, true);
-    // NG16-FIX1: the sections have no box: the page you are on is an underline, at rest nothing but the label
-    CHECK(section.fill == F::Fill::None && section.edge == F::Edge::Underline && !section.ring && !section.frame);
-    CHECK(F::look(F::Role::NavTab, false).fill == F::Fill::None && !F::look(F::Role::NavTab, false).frame);
-    CHECK(F::look(F::Role::NavTab, true).fill == F::Fill::AccentMuted);
-}
-
-TEST(focus_home_hero_buttons_as_v050) {
-    // NG22: Home's hero buttons as V7 Player v0.5.0 drew them (the user's choice): the main action is faintly tinted
-    // at rest and accent-filled when focused, Details a quiet surface; the focus ring sits outside (ui::Button::setHero)
-    F::Look resume = F::look(F::Role::HeroPrimary, false);
-    CHECK(resume.fill == F::Fill::AccentMuted && resume.text == F::Text::Strong && !resume.strong && !resume.ring);
-    F::Look resumeFocused = F::look(F::Role::HeroPrimary, true);
-    CHECK(resumeFocused.fill == F::Fill::Accent && resumeFocused.text == F::Text::OnAccent && resumeFocused.strong);
-    F::Look details = F::look(F::Role::HeroSecondary, false);
-    CHECK(details.fill == F::Fill::SurfaceElevated && details.text == F::Text::Primary && !details.frame);
-    F::Look detailsFocused = F::look(F::Role::HeroSecondary, true);
-    CHECK(detailsFocused.fill == F::Fill::CardHover && detailsFocused.text == F::Text::Strong && detailsFocused.strong);
-    CHECK(resume.fill != details.fill);   // the main action reads as such while the focus is on Details
-    for (F::Role r: {F::Role::HeroPrimary, F::Role::HeroSecondary}) {
-        CHECK(!F::look(r, false, false, false).strong && F::look(r, false, false, false).text == F::Text::Muted);
-    }
-}
-
-namespace {
-    // the controls of Home in one place: navigation sections + icons, hero Play (primary) / Details, rail cards
-    struct Control {
-        F::Role role;
-        bool selected;
-    };
-
-    int strongCount(const std::vector<Control> &controls, int focusIndex) {
-        int n = 0;
-        for (int i = 0; i < (int) controls.size(); i++) {
-            n += F::look(controls[(size_t) i].role, i == focusIndex, controls[(size_t) i].selected).strong;
-        }
-        return n;
-    }
-}
-
-TEST(focus_exactly_one_strong_owner_on_home) {
-    std::vector<Control> home = {{F::Role::NavTab, true},  {F::Role::NavTab, false}, {F::Role::NavTab, false},
-                                 {F::Role::NavTab, false}, {F::Role::Icon, false},   {F::Role::Icon, false},
-                                 {F::Role::Primary, false}, {F::Role::Secondary, false}, {F::Role::Row, false},
-                                 {F::Role::Row, false}};
-    for (int f = 0; f < (int) home.size(); f++) {
-        CHECK_EQ(strongCount(home, f), 1);
-    }
-    CHECK_EQ(strongCount(home, -1), 0);   // nothing focused (a modal on top): nothing strong
-    // focus on "Series" (index 3): the hero Play (6) is not strong and has no ring
-    F::Look play = F::look(home[6].role, false, home[6].selected);
-    CHECK(!play.strong && !play.ring && play.fill != F::Fill::Accent);
 }
 
 namespace {

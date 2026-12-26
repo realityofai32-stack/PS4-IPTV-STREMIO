@@ -24,6 +24,10 @@ using i18n::tr;
 // hints and shortcuts name actions: {A::Confirm, tr("common.open")} (platform/input_actions.h)
 using A = actions::Action;
 
+namespace ui2 {
+    class PageHeader;
+}
+
 namespace screens {
 
     // control hints name actions (platform/input_actions.h), drawn for the active device (DS4 glyphs / key caps)
@@ -53,7 +57,12 @@ namespace screens {
     const std::vector<Section> &navSections();
 
     // a section's tab caption and line icon
-    ui::NavSection navEntry(Section section);
+    struct SectionEntry {
+        std::string text;
+        ui::Pict icon;
+    };
+
+    SectionEntry sectionEntry(Section section);
 
     // §15: the navigation's tabs in their order (Home, Discover, Live TV, Movies, Series, Local Media: the ones the
     // signed-in source has), and a tab's own page (nullptr for Home: it is under every page)
@@ -61,44 +70,30 @@ namespace screens {
     Screen *sectionPage(App &app, Section section);
 
     // NEXT1-FIX1: every page of the top navigation in its order: the tabs, then Search, Favorites, Downloads,
-    // Settings (as its items: ui::TopNav). The index of each equals its navigation item's index.
+    // Settings (the side menu's order: ui2::SideMenu), then the source.
     std::vector<Section> destinations();
 
     // a destination's first screen (Home: none, it is under every other page)
     Screen *destinationPage(App &app, Section section);
 
-    // the navigation of a page (not focusable: Circle goes back to Home, whose navigation is): the section marked
-    ui::TopNav *pageNav(c2d::C2DObject *parent, Section section);
-
-    // the navigation, then the page line under its hairline: the title (+ optional subtitle after it) at the left. On
-    // the pages of a navigation section (Live TV, Movies, Series, Local Media, Discover) the tab already names it: the
-    // title is not repeated and the page line starts with headerContext's text. Returns the title.
+    // the page's header (ui2::PageHeader): the title, a line under it. A place of the menu has the menu's strip beside it.
+    // Returns the title.
     ui::Label *header(c2d::C2DObject *parent, const std::string &title, const std::string &subtitle = "",
                       Section section = Section::None);
 
-    // the contextual part of the page line, on the title's baseline: "All movies   64 movies · Provider order" or
-    // "0 B downloaded · 347 GB free". Call place() after changing its text.
+    // the page's own line under its title: "All movies  ·  64 movies" or "0 B downloaded  ·  347 GB free"
     class HeaderContext {
     public:
-        HeaderContext(c2d::C2DObject *parent, ui::Label *title);
+        explicit HeaderContext(c2d::C2DObject *parent);
 
-        // lead: stronger part (the open category), rest: quieter part after it (counts, order)
         void set(const std::string &lead, const std::string &rest = "");
 
     private:
-        ui::Label *title;
-        ui::Label *lead;
-        ui::Label *rest;
+        ui2::PageHeader *head;
     };
 
     // a status on the page line, right-aligned at the safe edge ("Refreshing...", "Saved list")
     ui::Label *headerStatus(c2d::C2DObject *parent);
-
-    // detail pages: the navigation with their section marked, nothing under the hairline (layout::DETAIL_TOP)
-    void breadcrumb(c2d::C2DObject *parent, Section section);
-
-    // scrolling pages: content slides under an eased fade and a solid band behind the controller hints
-    void bottomFade(c2d::C2DObject *parent);
 
     // ---- series episode playback: the one setup every entry point uses (Series Detail, Continue Watching / the
     // Home hero, Downloads), so the player always has the same episode context (app/auto_next.h episodeQueue)
@@ -121,17 +116,9 @@ namespace screens {
 
     // ---- the players' technical information
 
-    // "Hardware (PS4, experimental) · decode 3.1 ms · copy 1.2 ms" only while mpv decodes with the PS4 decoder AND it
-    // produced pictures; otherwise "Software", with why the hardware decoder is not used when it was asked for
-    std::string decoderInfo(const StreamInfo &si);
-
     // NG20: how the picture's colours are drawn (player/colour_plan.h): "As decoded (SDR)", "HDR10 → SDR, tone mapped
     // (1000 nit)", "HLG → SDR (BT.709)", "BT.2020 → BT.709", "... → BT.709, approximate"; "-" before the picture
     std::string colourInfo(const StreamInfo &si);
-
-    // NG16-FIX1: why hardware decoding is not used in this start when a crash guard holds it (an i18n key, nullptr:
-    // it is not held); set by App at start, shown by decoderInfo
-    void setHardwareGuardNote(const char *key);
 
     // 1.0.1: why the graphics processor does not draw now, in the viewer's language ("" when nothing holds it); set by
     // App at start (App::gpuOffNote), added to "above 720p this needs the graphics processor" and to restoration's
@@ -141,61 +128,32 @@ namespace screens {
     // V7's own video processing: what really runs now (not only what is set), its time per picture and its limit
     std::string processingInfo();
 
-    // NG25: whether the technical details show this line in this edition (Lite: no picture / smoothing lines)
-    bool infoLineInEdition(const char *key);
-
     // motion smoothing: the measured rates, the pictures really made and repeated, the delay, or why it does nothing
     std::string smoothingInfo(const StreamInfo &si);
 
-    // how much work the motion smoothing is: the threads' load, the time of a pair, how often mpv had to wait
-    std::string smoothingLoad();
-    // NG28-FIX1: "Dropped" in Technical info: mpv's drops, the decoder's, and those soon after a wait for smoothing
-    std::string droppedText(const StreamInfo &si);
-
-    // what V7 Player sends to the console's audio output (not the source's channels): "Stereo PCM, 48000 Hz (from 5.1)"
     // NG21: "In sync", "+75 ms (sound later)", "−50 ms (sound earlier)"
     std::string audioDelayText(int ms);
-
-    // NG21: with what V7's audio chain does (the plan of the playing file)
-    std::string audioOutputInfo(const StreamInfo &si, const audiofx::Plan &plan);
 
     // "8.4 Mbit/s" ("-" when not known)
     std::string bitrateText(double bitsPerSecond);
 
-    // NG26: the technical information a viewer reads (both players), as (name, value) rows: the picture, frame rate,
-    // bitrate, dynamic range, audio and decoder; Premium adds what its processing does. A value that was measured or
-    // estimated says so, one that is not known yet says that. The detailed counters are for engineering builds only.
-    std::vector<std::pair<std::string, std::string>> playbackSummary(const StreamInfo &si, const audiofx::Plan &plan);
+    // the players' information panel: only what a viewer looks for, each a few words long
+    std::vector<std::pair<std::string, std::string>> playbackBrief(const Playback &pb);
 
-    // next cycle §8.4: the buffer and the waits for data, with their cause (rates and seconds only: privacy-safe)
-    void addBufferingRows(std::vector<std::pair<std::string, std::string>> &rows, const Playback &pb);
-
-    // NG26: the players' technical information panel: a title, then rows of a muted name and its value; engineering
-    // builds add a second column with the detailed lines (setDetail)
     class InfoPanel {
     public:
-        // the panel's top left corner (rightEdge: x is where its right edge goes); it starts hidden
-        c2d::RectangleShape *build(c2d::C2DObject *parent, float x, float y, bool rightEdge);
+        // x, y: its top left corner; it starts hidden
+        c2d::RectangleShape *build(c2d::C2DObject *parent, float x, float y);
 
         void set(const std::vector<std::pair<std::string, std::string>> &rows);
-
-#ifdef PS4IPTV_ENGINEERING
-        void setDetail(const std::string &text);   // the engineering counters, a second column
-#endif
 
         c2d::RectangleShape *box = nullptr;
 
     private:
         static constexpr int ROWS = 12;   // §8.4: two buffering rows
-        static constexpr float W = 760, DETAIL_W = 780, TOP = 92, PITCH = 40, NAME_W = 230, PAD = 36;
         ui::Label *names[ROWS] = {};
         ui::Label *values[ROWS] = {};
-        ui::Label *detail = nullptr;
-        float right = 0;
-        bool alignRight = false;
         int shown = 0;
-
-        void fit();
     };
 
     // ---- Stremio add-ons: what the add-ons offer for a title (app/stremio_service.h streams)
@@ -205,13 +163,16 @@ namespace screens {
     // itemId: what was measured for its streams counts too (NEXT1-FIX1 §3: confirmed audio / subtitles); "" = not
     streamchoice::Context sourceContext(App &app, double runtimeSeconds, const std::string &itemId = "");
 
-    // NG27: the torrent among `options` a download takes: the first one in the automatic order (-1 = none)
-    int bestTorrent(App &app, const std::vector<sources::StreamOption> &options, double runtimeSeconds);
+    // NG27: a torrent, 1.2.0: or a direct link to a file (not an adaptive stream of pieces)
+    bool downloadable(const sources::StreamOption &o);
 
-    // NG27: a download of `base` (kind, content id, titles, poster, series fields) from the torrent `o`, kept in the
+    bool anyDownloadable(const std::vector<sources::StreamOption> &options);
+
+    // NG27: a download of `base` (kind, content id, titles, poster, series fields) from the stream `o`, kept in the
     // add-ons' library (their progress and history go on with it)
     // §4: the stream's description (quality, size, add-on) is kept with the download (dl::Item::sourceLabel)
-    dl::Item torrentDownload(App &app, dl::Item base, const sources::StreamOption &o, double runtimeSeconds = 0);
+    // 1.2.0: a direct link's address is kept in memory for its first transfer (App::downloadLinks)
+    dl::Item sourceDownload(App &app, dl::Item base, const sources::StreamOption &o, double runtimeSeconds = 0);
 
     // NG27: runs `go` once torrents are allowed: at once, or after the peer-to-peer notice was accepted (Settings >
     // Storage > Torrents remembers it); nothing when the viewer declines
@@ -262,7 +223,7 @@ namespace screens {
         int serial = 0;
     };
 
-    // The source sheet (screens/source_sheet.cpp): every stream in the account's order (1.1.0: no Automatic row), with
+    // The source sheet (ui2/source_picker.cpp): every stream in the account's order (1.1.0: no Automatic row), with
     // what is known about each and where it comes from. onCancel (1.1.0, the player's first choice): Back was pressed. onPick(key, address) with the chosen stream's key
     // (streamchoice::pickKey; streams can share one) and its address (exact, but only for this answer), "" and "" for
     // Automatic (the item's earlier hand pick is forgotten). playing: the key of the stream playing now (the
@@ -282,10 +243,6 @@ namespace screens {
 
     // a row of buttons, each as wide as its caption, always inside `room`
     void layoutButtons(ui::Button *const *buttons, int count, float x, float y, float room);
-
-    // a framed poster like Home's showcase: the edge light (ui::AmbientLight) below it, posterFrame() after it
-
-    void posterFrame(c2d::C2DObject *parent, const c2d::FloatRect &rect);
 
     // the controller hints at the bottom; rule: the hairline above them (pages; false over video)
     ui::HintBar *hintBar(c2d::C2DObject *parent, const Hints &hints, bool rule = true);
@@ -339,6 +296,7 @@ namespace screens {
         void setFocused(bool focused);
 
     private:
+        c2d::RectangleShape *field = nullptr;     // the box under the caption
         ui::Label *captionLabel;
         ui::Label *valueLabel;
     };

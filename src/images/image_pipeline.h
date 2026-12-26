@@ -40,12 +40,33 @@ namespace images {
         int sourceH = 0;
         bool fromDisk = false;
         bool staleUsed = false;
+        bool standIn = false;          // it is the second address's picture
         std::string detail;            // failure reason / notes for the log
     };
 
     // maxDimension: source images larger than this (either side) are refused before decoding (Permanent)
     LoadOutcome loadImage(const std::string &normalizedUrl, DiskCache &disk, const Fetcher &fetch, int64_t now,
                           const std::vector<Box> &boxes, int maxDimension = MAX_DIMENSION);
+
+    // the same with a second address for the picture ("" = none; asked for when it is needed): used where the first gives
+    // nothing, and at once where it is on the disk already while the first's server has not proved itself (`good`)
+    using Second = std::function<std::string()>;
+
+    LoadOutcome loadImage(const std::string &normalizedUrl, const Second &second, const std::function<bool()> &good,
+                          DiskCache &disk, const Fetcher &fetch, int64_t now, const std::vector<Box> &boxes,
+                          int maxDimension = MAX_DIMENSION);
+
+    // a picture nobody looks at yet: only onto the disk, not decoded (images/ahead.h). took: bytes that came
+    struct AheadOutcome {
+        bool there = false, stored = false, network = false;   // on the disk already / now; false: the request failed
+        size_t took = 0;
+        std::string detail;
+    };
+
+    AheadOutcome loadAhead(const std::string &normalizedUrl, DiskCache &disk, const Fetcher &fetch, int64_t now);
+
+    AheadOutcome loadAhead(const std::string &normalizedUrl, const Second &second, DiskCache &disk, const Fetcher &fetch,
+                           int64_t now);
 }
 
 #endif // PS4IPTV_IMAGES_IMAGE_PIPELINE_H

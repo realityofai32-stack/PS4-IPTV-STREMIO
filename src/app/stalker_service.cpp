@@ -81,7 +81,7 @@ namespace {
         req.cancel = cancel.shared();
         req.userAgent = stalker::USER_AGENT;
         req.headers = stalker::headers(s.id, s.portal.referer, token);
-        req.totalTimeoutMs = 30000;
+        req.totalTimeoutMs = 60000;
         req.maxBytes = 8u * 1024 * 1024;
         return req;
     }
@@ -121,7 +121,7 @@ namespace {
             }
             http::Request req = baseRequest(s, stalker::apiUrl(endpoint, "stb", "handshake", "&token=&prehash="), "",
                                             cancel);
-            req.totalTimeoutMs = 20000;
+            req.totalTimeoutMs = 45000;
             req.maxBytes = 256 * 1024;
             http::Response r = http::get(req);
             if (networkFailure(r)) {
@@ -181,7 +181,7 @@ namespace {
     // one API request with the session token; an unauthorized answer renews the session once
     Call request(StalkerService::Session &s, const std::string &type, const std::string &action,
                  const std::string &params, const CancelToken &cancel, size_t maxBytes = 8u * 1024 * 1024,
-                 long timeoutMs = 30000) {
+                 long timeoutMs = 60000) {
         for (int attempt = 0; attempt < 2; attempt++) {
             std::string endpoint, token;
             unsigned gen;
@@ -439,7 +439,7 @@ namespace {
         out.userAgent = stalker::USER_AGENT;
         Call c = request(s, type, "create_link",
                          "&cmd=" + url::encode(cmd) + "&series=" + (series > 0 ? std::to_string(series) : "")
-                         + "&forced_storage=undefined&disable_ad=0&download=0", cancel, 512 * 1024, 20000);
+                         + "&forced_storage=undefined&disable_ad=0&download=0", cancel, 512 * 1024, 45000);
         std::string url, err;
         if (c.fail == Fail::None && stalker::parseLink(c.response.body, url, err)) {
             redact::addUrl(url);   // play_token / mac in the query
@@ -529,7 +529,7 @@ CancelToken StalkerService::authenticate(const Profile &profile, sources::AuthCa
                   h.response.detail.c_str());
             return;
         }
-        Call info = request(*s, "account_info", "get_main_info", "", token, 256 * 1024, 15000);
+        Call info = request(*s, "account_info", "get_main_info", "", token, 256 * 1024, 30000);
         if (info.fail == Fail::None) {
             stalker::parseAccountInfo(info.response.body, out->result.account);
         }
@@ -1030,7 +1030,7 @@ CancelToken StalkerService::loadShortEpg(const Profile &profile, const std::stri
     std::shared_ptr<Session> s = sessionFor(profile);
     return jobs.submit(JobPriority::High, "stalker epg", [s, out, channelId](const CancelToken &token) {
         Call c = request(*s, "itv", "get_short_epg", "ch_id=" + url::encode(channelId) + "&size="
-                                                      + std::to_string(epg::REQUEST_LIMIT), token, 256u * 1024, 15000);
+                                                      + std::to_string(epg::REQUEST_LIMIT), token, 256u * 1024, 30000);
         if (c.fail != Fail::None) {
             out->message = describe(c);
             LOG_W("stalker", "get_short_epg %s: %s", channelId.c_str(), out->message.c_str());

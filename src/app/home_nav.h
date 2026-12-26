@@ -1,7 +1,6 @@
 // The top navigation's shoulder buttons (host-testable). Next cycle §15: L1 / R1 (keyboard: Shift+Tab / Tab) on the
 // page of a tab (Home, Discover, Live TV, Movies, Series, Local Media) open the tab before / after it at once
-// (sectionStep, App::switchSection); the ends stop (no wrap). shoulder(): 1.0.0's Home-only focus walk through every
-// navigation item, kept for its tests and as the rule for a navigation that only moves its focus.
+// (sectionStep, App::switchSection); the ends stop (no wrap).
 
 #ifndef PS4IPTV_APP_HOME_NAV_H
 #define PS4IPTV_APP_HOME_NAV_H
@@ -10,15 +9,6 @@
 #include <vector>
 
 namespace homenav {
-
-    // the navigation item L1 (dir -1) / R1 (dir +1) focuses; `navIndex`: the navigation's last focus, `count`: items
-    inline int shoulder(int navIndex, int count, int dir) {
-        if (count <= 0) {
-            return 0;
-        }
-        int at = std::min(std::max(navIndex, 0), count - 1);
-        return std::min(std::max(at + (dir < 0 ? -1 : 1), 0), count - 1);
-    }
 
     // §15: L1 (dir -1) / R1 (+1) on a section's own page: the index in `tabs` (the navigation's tabs, in order) of
     // the section to open; -1: the first / last tab (nothing further that way); -2: `here` is not a tab

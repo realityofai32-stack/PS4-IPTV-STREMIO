@@ -60,6 +60,8 @@ target_compile_definitions(v7_ui_preview PRIVATE __SDL2__ __GL2__ __GLES2__ __LI
 set_source_files_properties(${REPO}/src/platform/sdl_renderer.cpp PROPERTIES COMPILE_DEFINITIONS
         "SDL_GL_SwapWindow=v7_preview_swap")
 target_compile_options(v7_ui_preview PRIVATE -O1 -g -w)
+# preview_main.cpp's "slow": the app's clock passes through it
+target_link_options(v7_ui_preview PRIVATE LINKER:--wrap=_ZN6clockx9monotonicEv)
 if (NOT V7_PREVIEW_CONSUMER)
     target_compile_definitions(v7_ui_preview PRIVATE PS4IPTV_CONSOLE_TEST=1 PS4IPTV_ENGINEERING=1)
 endif ()
@@ -116,4 +118,8 @@ if (V7_PREVIEW_NATIVE)
     target_include_directories(v7_ui_preview_native PRIVATE ${_includes})
     target_link_libraries(v7_ui_preview_native ${_libraries})
     target_compile_options(v7_ui_preview_native PRIVATE -O2 -g -Wall)
+    target_link_options(v7_ui_preview_native PRIVATE LINKER:--wrap=_ZN6clockx9monotonicEv)
+    if (V7_PREVIEW_SANITIZE)   # its objects are v7_ui_preview's: the runtime has to be linked here too
+        target_link_options(v7_ui_preview_native PRIVATE -fsanitize=address,undefined)
+    endif ()
 endif ()

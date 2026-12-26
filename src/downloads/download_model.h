@@ -54,7 +54,8 @@ namespace dl {
         ProfileMissing,     // the profile of a queued download was deleted / changed
         FileMissing,        // a completed file is no longer on the disk
         NoPeers,            // NG27: a torrent nobody shares (or whose peers send nothing) for a long time
-        TorrentInvalid      // NG27: the torrent has no such video, or its details are invalid
+        TorrentInvalid,     // NG27: the torrent has no such video, or its details are invalid
+        NotAFilm            // 1.2.0: an add-on's link gave its status clip, a page or a playlist instead of the film
     };
 
     struct Item {
@@ -95,12 +96,19 @@ namespace dl {
         std::string torrent;
         int torrentFile = -1;
         std::string torrentName;      // the file name the add-on gave ("" = none)
+        // 1.2.0: a download from an add-on's direct link: which stream it is (app/link_desk.h markOf: hashes, never its
+        // address: that is asked for when a transfer starts); "" = not one
+        std::string link;
         // §4 (next cycle): what the source list said about the stream the viewer picked (shown in Downloads; never
         // an address). "" = an older download or an HTTP one
         std::string sourceLabel;      // "1080p · HEVC · ≈ 4 Mbit/s"
         std::string sourceDetail;     // "Torrentio · TR dub · 2.1 GB · WEB-DL"
 
         bool isTorrent() const { return !torrent.empty(); }
+
+        bool isLink() const { return !link.empty() && torrent.empty(); }
+
+        bool fromAddon() const { return isTorrent() || isLink(); }     // of no account here
     };
 
     // ------------------------------------------------------------------ identity / file names
@@ -181,6 +189,14 @@ namespace dl {
     Plan planResponse(int64_t offset, int64_t expectedTotal, const ResponseHead &head);
 
     Problem problemForStatus(long status);
+
+    // 1.2.0: a debrid add-on answers a stream it cannot deliver yet with a short video of its own ("downloading"), and a
+    // server with an error page: `bytes` is too little for a film. A title known to run under 10 minutes may be small
+    const int64_t NOT_A_FILM_BYTES = 20ll * 1024 * 1024;
+    bool tooSmallForAFilm(int64_t bytes, double durationHint);
+
+    // the file starts as a page or a playlist of pieces does, not as a video
+    bool startsAsText(const std::string &head);
 
     // ------------------------------------------------------------------ retry policy
     struct RetryPolicy {

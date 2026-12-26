@@ -128,7 +128,7 @@ namespace images {
             }
             Entry entry;
             entry.size = e.size;
-            entry.lastUse = e.mtime;
+            entry.lastUse = entry.fetched = e.mtime;
             newest = std::max(newest, e.mtime);
             entries[e.name.substr(0, 16)] = entry;
             total += e.size;
@@ -138,27 +138,52 @@ namespace images {
     }
 
     DiskCache::Lookup DiskCache::get(const std::string &url, int64_t now, std::string &bytes) {
-        std::lock_guard<std::mutex> lock(mutex);
-        openLocked();
         bytes.clear();
-        std::string key = cacheKey(url);
-        auto it = entries.find(key);
-        if (it == entries.end()) {
-            return Lookup::Miss;
+        const std::string key = cacheKey(url);
+        uint64_t version = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            openLocked();
+            auto it = entries.find(key);
+            if (it == entries.end()) {
+                return Lookup::Miss;
+            }
+            version = it->second.version;
         }
         std::string file;
         int64_t fetchedAt = 0;
-        if (!fs::readFile(fs::join(cfg.dir, key + EXT), file, cfg.maxFileBytes + HEADER)
-            || !decode(url, file, bytes, fetchedAt)) {
-            removeLocked(key);
+        const bool good = fs::readFile(fs::join(cfg.dir, key + EXT), file, cfg.maxFileBytes + HEADER)
+                          && decode(url, file, bytes, fetchedAt);
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = entries.find(key);
+        if (!good) {
             bytes.clear();
+            if (it == entries.end() || it->second.version != version || writing.count(key) != 0) {
+                return Lookup::Miss;      // removed or replaced while it was read
+            }
+            removeLocked(key);
             return Lookup::Corrupt;
         }
-        it->second.lastUse = ++useClock;
+        if (it != entries.end()) {
+            it->second.lastUse = ++useClock;
+        }
         if (cfg.maxAgeSeconds > 0 && now - fetchedAt > cfg.maxAgeSeconds) {
             return Lookup::Stale;
         }
         return Lookup::Fresh;
+    }
+
+    int DiskCache::has(const std::string &url, int64_t now) {
+        std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
+        if (!lock.owns_lock() || !opened) {
+            return -1;
+        }
+        auto it = entries.find(cacheKey(url));
+        if (it == entries.end() || (cfg.maxAgeSeconds > 0 && now - it->second.fetched > cfg.maxAgeSeconds)) {
+            return 0;
+        }
+        it->second.lastUse = ++useClock;
+        return 1;
     }
 
     bool DiskCache::put(const std::string &url, const std::string &bytes, int64_t now, std::string *error) {
@@ -168,21 +193,27 @@ namespace images {
             }
             return false;
         }
+        const std::string key = cacheKey(url);
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            openLocked();
+            if (!writing.insert(key).second) {
+                return true;      // another worker is storing the same picture
+            }
+        }
+        const std::string data = encode(url, bytes, now);
+        const bool stored = fs::writeFileReplace(fs::join(cfg.dir, key + EXT), data, error);
         std::lock_guard<std::mutex> lock(mutex);
-        openLocked();
-        std::string key = cacheKey(url);
-        std::string data = encode(url, bytes, now);
-        if (!fs::writeFileReplace(fs::join(cfg.dir, key + EXT), data, error)) {
+        writing.erase(key);
+        if (!stored) {
             return false;
         }
-        auto it = entries.find(key);
-        if (it != entries.end()) {
-            total -= it->second.size;
-        }
         Entry &e = entries[key];
+        total += (int64_t) data.size() - e.size;
         e.size = (int64_t) data.size();
         e.lastUse = ++useClock;
-        total += e.size;
+        e.fetched = now;
+        e.version = ++versions;
         trimLocked(key);
         return true;
     }
@@ -209,7 +240,7 @@ namespace images {
         std::vector<std::pair<int64_t, std::string>> order;
         order.reserve(entries.size());
         for (const auto &e: entries) {
-            if (e.first != keep) {
+            if (e.first != keep && writing.count(e.first) == 0) {
                 order.emplace_back(e.second.lastUse, e.first);
             }
         }

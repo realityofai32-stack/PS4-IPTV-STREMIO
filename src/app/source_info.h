@@ -64,7 +64,6 @@ namespace sourceinfo {
     };
 
     // "Measured" / "Checked" / "Stated" / "Estimated" / "" (short tags)
-    std::string levelText(Level level);
 
     struct Row {
         std::string picture;               // resolution · codec · HDR kind, or "Quality unknown"

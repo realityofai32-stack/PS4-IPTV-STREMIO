@@ -1,0 +1,52 @@
+# Films: grid, the categories beside it (the titles follow the focus), the order panel, an empty
+# category, leaving the app (xtream)
+wait 5
+press r1
+wait 0.6
+press r1
+wait 0.6
+press r1
+wait 2
+press right 2
+wait 0.8
+shot films
+press down 2
+wait 0.05
+shot films-moving
+wait 0.8
+shot films-below
+press left 3
+wait 0.1
+shot films-opening
+wait 0.6
+shot films-categories
+press down 4
+wait 1
+shot films-preview
+press x
+wait 0.8
+shot films-category
+press options
+wait 0.6
+shot films-sort
+press down
+press x
+wait 0.6
+press right
+wait 0.6
+shot films-sorted
+press o
+wait 0.4
+shot films-after
+press r3
+wait 0.4
+press down 1
+press o
+wait 0.6
+press o
+wait 0.8
+press o
+wait 0.6
+shot exit
+press o
+quit

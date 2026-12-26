@@ -30,23 +30,23 @@
 #include "../platform/log.h"
 #include "../platform/system_info.h"
 
+#include "../ui2/parts.h"
+
 using namespace c2d;
 
 namespace {
-
-    namespace L = layout::downloads;
-
-    const float ROW_H = 96;
 
     class LocalMediaScreen : public Screen, public ui::ListView::Adapter {
     public:
         explicit LocalMediaScreen(App &a) : Screen(a), formats(localmedia::ffmpegFormats()) {
             ui::background(this);
-            ui::Label *title = screens::header(this, tr("localmedia.title"), "", screens::Section::Local);
-            context = new screens::HeaderContext(this, title);
-            list = new ui::ListView(FloatRect(theme::SAFE_X, L::LIST_Y, theme::CONTENT_W, L::LIST_H), ROW_H, 4, this);
+            screens::header(this, tr("localmedia.title"), "", screens::Section::Local);
+            context = new screens::HeaderContext(this);
+            namespace N = ui2::local;
+            list = new ui::ListView(FloatRect(ui2::header::X, N::Y, N::W, N::H), N::ROW, N::ROW_GAP, this);
+            empty = new ui::EmptyState(FloatRect(ui2::header::X, 360, ui2::header::W, 300));
+            empty->setIcon(ui::Pict::Folder);
             add(list);
-            empty = new ui::EmptyState(FloatRect(theme::SAFE_X, L::LIST_Y, theme::CONTENT_W, 420));
             add(empty);
             hints = screens::hintBar(this, {});
             LOG_I("localmedia", "%d playable extensions from the playback backend", (int) formats.size());
@@ -64,21 +64,21 @@ namespace {
         const char *name() const override { return "local-media"; }
 
         int topSection() const override { return (int) screens::Section::Local; }   // §15: L1 / R1 switch sections here
+        bool atLeftEdge() const override { return true; }
 
         int count() override { return (int) rows.size(); }
 
         C2DObject *createRow(float w, float h) override {
             Row r;
-            r.bg = new ui::RowFrame(w, h, 0);
-            r.kind = ui::label(r.bg, "", theme::LABEL, 28, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::SemiBold,
-                               theme::accentText());
-            r.kind->setMaxWidth(104);
-            r.name = ui::label(r.bg, "", theme::BODY, 150, ui::Label::centerOffset(theme::BODY, h));
-            r.name->setMaxWidth(w - 150 - 320);
-            r.meta = ui::label(r.bg, "", theme::LABEL, 0, ui::Label::centerOffset(theme::LABEL, h), ui::Weight::Regular,
-                               theme::textSecondary());
-            r.meta->setAlign(ui::Align::Right, w - 28);
-            r.meta->setMaxWidth(280);
+            r.bg = new ui::RowFrame(w, h);
+            r.icon = ui::box(r.bg, FloatRect(ui2::ROW_TEXT_X + 4, (h - 36) / 2, 36, 36), theme::none(), 0);
+            r.chevron = new ui::Pictogram(ui::Pict::ChevronRight, 26, theme::textMuted());
+            r.chevron->setPosition(w - 56, (h - 26) / 2);
+            r.bg->add(r.chevron);
+            r.name = ui::label(r.bg, "", theme::BODY, 116, 0, ui::Weight::SemiBold);
+            r.name->setMaxWidth(w - 116 - 90);
+            r.meta = ui::label(r.bg, "", theme::LABEL, 116, 50, ui::Weight::Regular, theme::textMuted());
+            r.meta->setMaxWidth(w - 116 - 90);
             views.push_back(r);
             return r.bg;
         }
@@ -88,13 +88,7 @@ namespace {
                 if (v.bg != obj) {
                     continue;
                 }
-                const Item &it = rows[(size_t) i];
-                v.kind->setText(it.kind);
-                v.name->setText(it.name);
-                v.name->setColor(focused ? theme::textStrong() : theme::textPrimary());
-                v.name->setWeight(focused ? ui::Weight::SemiBold : ui::Weight::Regular);
-                v.meta->setText(it.meta);
-                v.bg->setState(focused);
+                bindItem(v, rows[(size_t) i], focused);
             }
         }
 
@@ -166,7 +160,35 @@ namespace {
             ui::Label *kind;
             ui::Label *name;
             ui::Label *meta;
+            RectangleShape *icon = nullptr;      // holds `pict`
+            ui::Pictogram *pict = nullptr, *chevron = nullptr;
         };
+
+        void bindItem(Row &v, const Item &it, bool focused) {
+            const bool storage = it.root >= 0 && it.root < (int) roots.size();
+            const bool opens = it.directory || it.share, dead = !opens && !it.addServer && it.path.empty();
+            const ui::Pict pict = it.addServer ? ui::Pict::Plus : it.server >= 0 || it.share ? ui::Pict::Net
+                                  : storage ? (roots[(size_t) it.root].usb ? ui::Pict::Usb : ui::Pict::Disc)
+                                  : dead ? ui::Pict::Info : it.directory ? ui::Pict::Folder
+                                  : localmedia::isStreamLink(it.name) ? ui::Pict::Link : ui::Pict::Film;
+            if (v.pict == nullptr || v.pict->kind() != pict) {
+                if (v.pict != nullptr) {
+                    v.icon->remove(v.pict);
+                    delete v.pict;
+                }
+                v.pict = new ui::Pictogram(pict, 36, theme::textSecondary());
+                v.icon->add(v.pict);
+            }
+            v.pict->setColor(focused ? theme::textStrong() : theme::textSecondary());
+            v.name->setText(it.name);
+            v.name->setColor(focused ? theme::textStrong() : dead ? theme::textSecondary() : theme::textPrimary());
+            // "MP4 · 3.4 GB"; a storage: where it is mounted
+            const bool file = !opens && !dead && !it.addServer;
+            v.meta->setText(storage ? it.path : file && !it.meta.empty() ? it.kind + "  \xC2\xB7  " + it.meta : !it.meta.empty() ? it.meta : it.kind);
+            v.name->setPosition(120, v.meta->getText().empty() ? ui::Label::centerOffset(theme::BODY, ui2::local::ROW) : 12);
+            ui2::show(v.chevron, opens);
+            v.bg->setState(focused);
+        }
 
         std::string rootName(const localmedia::Root &r) const {
             return r.usb ? tr("localmedia.usb", {std::to_string(r.number)})
@@ -234,6 +256,7 @@ namespace {
                       sysinfo::fileSystemView().c_str());
             }
             context->set("", "");
+            context->set("", tr("ui2.local_places"));
             noStorage = false;   // the network rows are always there: no storage is said by the USB row instead
             if (roots.empty()) {
                 Item it;

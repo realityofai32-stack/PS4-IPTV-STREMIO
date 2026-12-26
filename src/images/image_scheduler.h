@@ -77,6 +77,8 @@ namespace images {
 
         int inFlight() const { return loading; }
 
+        void setMaxInFlight(int n) { cfg.maxInFlight = n; }
+
         size_t queued() const { return queue.size(); }
 
     private:

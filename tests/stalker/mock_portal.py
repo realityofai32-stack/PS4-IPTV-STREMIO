@@ -28,6 +28,7 @@ import socketserver
 import string
 import sys
 import threading
+import time
 import urllib.parse
 
 MAC = "00:1A:79:5E:6B:7C"
@@ -47,6 +48,8 @@ class Portal:
         self.tokens = {}          # token -> authorized requests answered
         self.requests = []
         self.violations = []
+        self.slow = False
+        self.transfers = []
         self.issued = []          # every token / play token handed out (the client must never log them)
         self.port = 0
 
@@ -258,6 +261,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if what == "requests":
                     return self.reply(200, json.dumps({"requests": portal.requests, "violations": portal.violations}),
                                       "application/json")
+                if what == "transfers":
+                    return self.reply(200, json.dumps({"ended": portal.transfers}), "application/json")
+                if what in ("slow", "quick"):
+                    portal.slow = what == "slow"
+                    portal.transfers.clear()
+                    return self.reply(200, "{}", "application/json")
                 if what == "reset":
                     portal.requests.clear()
                     portal.violations.clear()
@@ -288,6 +297,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                       "application/json")
                 if act == "get_vod_categories":
                     return self.reply(200, json.dumps([{"category_id": "5", "category_name": "Filmler"}]), "application/json")
+                if act == "get_vod_streams" and portal.slow:
+                    # a provider's big list on a slow line: 6 s; what became of it is told by /control/transfers
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", "60000")
+                    self.end_headers()
+                    try:
+                        for _ in range(60):
+                            self.wfile.write(b" " * 1000)
+                            self.wfile.flush()
+                            time.sleep(0.1)
+                        portal.transfers.append("whole")
+                    except OSError:
+                        portal.transfers.append("stopped")
+                    self.close_connection = True
+                    return None
                 if act == "get_vod_streams":
                     return self.reply(200, json.dumps([{"stream_id": 300 + i, "name": "Xtream Film %d 2020" % i,
                                                         "category_id": "5", "container_extension": "mkv",
@@ -299,6 +324,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if act == "get_series":
                     return self.reply(200, json.dumps([{"series_id": 70, "name": "Xtream Dizi", "category_id": "8",
                                                         "cover": "http://img.example.com/s70.jpg"}]), "application/json")
+                if (q.get("series_id") or q.get("vod_id") or "").startswith("slow"):
+                    time.sleep(0.6)     # a provider that takes its time over one title
                 if act == "get_series_info":
                     eps = {"1": [{"id": "701", "episode_num": 1, "season": 1, "container_extension": "mkv"},
                                  {"id": "702", "episode_num": 2, "season": 1, "container_extension": "mkv"}],

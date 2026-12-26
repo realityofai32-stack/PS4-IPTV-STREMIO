@@ -1,0 +1,34 @@
+# V7 Player Lite: settings, the player's options (what Premium has is told apart)
+wait 6
+press x
+wait 4
+press options
+wait 0.6
+shot options
+press down 3
+press x
+wait 0.6
+shot picture
+press o
+press o
+press o
+wait 1
+open settings
+wait 1
+press down 2
+wait 0.4
+shot settings-1
+press right
+press down 2
+wait 0.4
+shot settings-2
+press l2
+wait 0.5
+shot settings-3
+press r2 2
+wait 0.5
+shot settings-4
+press r2 4
+wait 0.5
+shot settings-5
+quit

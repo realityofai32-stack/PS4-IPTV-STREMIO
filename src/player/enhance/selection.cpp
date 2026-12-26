@@ -70,6 +70,15 @@ namespace enhance {
         // trust: a block is bad when its samples differ by TRUST_DIFF per pixel and more than TRUST_DETAIL/16 of its
         // detail; the share of bad blocks in the 7x7 around fades from full (TRUST_FROM %) to none (TRUST_TO %)
         constexpr int TRUST_DIFF = 14, TRUST_DETAIL = 22, TRUST_FROM = 10, TRUST_TO = 40, TRUST_RADIUS = 3;
+        // UI5: the holes of an object's movement closed (mend()), and where the movement falls apart the plain picture
+        // instead of torn pieces (trusting()'s loose blocks; only where LOOSE_BAD % of the blocks do not match either: a
+        // turning sign's movement differs from block to block as well, and is right). On 9 hard film and sport clips (tests/v7-film): torn edges
+        // 0.072 -> 0.053 per mille of the pixels, +0.15 dB; nothing changed on 18 quiet ones
+        constexpr int MEND_RADIUS = 3, MEND_NEAR = 8, MEND_LEAST = 16, MEND_RATIO = 2, MEND_WORSE = 16, MEND_ONE = 12, MEND_GOOD = 20;
+        constexpr int LOOSE_NEAR = 10, LOOSE_OTHERS = 3, LOOSE_FROM = 30, LOOSE_TO = 55, LOOSE_BAD = 8;
+        // UI5, calm(): half pixels; the mean gradient a window needs, the share (of 16) of it that may differ, and how much
+        // more than at the far away look-alike
+        constexpr int CALM_STILL = 32, CALM_LONG = 32, CALM_EDGES = 6, CALM_SAME = 13, CALM_WORSE = 40;
         constexpr int HOLD_LONG = 8;                 // half pixels: shorter vectors pass over graphics unchanged
 
         // gpu/select.cl makes the same choice with these values
@@ -77,9 +86,13 @@ namespace enhance {
                       && SL_DETAIL_CREDIT == DETAIL_CREDIT && SL_UNSURE == UNSURE && SL_ONE_SIDED == ONE_SIDED
                       && SL_ON_TOP == ON_TOP && SL_CHOICE_WEIGHT == CHOICE_WEIGHT && SL_CHOICE_CAP == CHOICE_CAP
                       && SL_TRUST_DIFF == TRUST_DIFF && SL_TRUST_DETAIL == TRUST_DETAIL && SL_TRUST_FROM == TRUST_FROM
-                      && SL_TRUST_TO == TRUST_TO && SL_TRUST_RADIUS == TRUST_RADIUS && SL_HOLD_LONG == HOLD_LONG,
+                      && SL_TRUST_TO == TRUST_TO && SL_TRUST_RADIUS == TRUST_RADIUS && SL_HOLD_LONG == HOLD_LONG
+                      && SL_MEND_RADIUS == MEND_RADIUS && SL_MEND_NEAR == MEND_NEAR && SL_MEND_LEAST == MEND_LEAST
+                      && SL_MEND_RATIO == MEND_RATIO && SL_MEND_WORSE == MEND_WORSE && SL_MEND_ONE == MEND_ONE
+                      && SL_MEND_GOOD == MEND_GOOD && SL_LOOSE_NEAR == LOOSE_NEAR && SL_LOOSE_OTHERS == LOOSE_OTHERS
+                      && SL_LOOSE_FROM == LOOSE_FROM && SL_LOOSE_TO == LOOSE_TO && SL_LOOSE_BAD == LOOSE_BAD,
                       "gpu/select_layout.h");
-        static_assert(CHOICE_SWEEPS == 1, "gpu/select.cl: one sweep, then the graphics rule");
+        static_assert(CHOICE_SWEEPS == 1, "gpu/select.cl: one sweep, the graphics rule, then selMend");
         static_assert(SL_MODE_BOTH == MODE_BOTH && SL_MODE_FROM == MODE_FROM && SL_MODE_TO == MODE_TO
                       && SL_MODE_SIDES == MODE_SIDES && SL_MODE_HOLD == MODE_HOLD, "gpu/select_layout.h");
 
@@ -383,6 +396,75 @@ namespace enhance {
                     const int mine = gone(tx, ty) ? OUTSIDE * AREA : windowSadFull(a, 16 * c, 16 * r, b, tx, ty, INT_MAX);
                     if (windowSadFull(a, 16 * c, 16 * r, b, 16 * c + rev.x, 16 * r + rev.y, mine + 1) <= mine) {
                         own = rev;
+                    }
+                }
+            }
+        });
+    }
+
+    // UI5: blinds, railings, shelves: every slat looks like the next, and where the light between them changes (somebody
+    // walks past behind the window) the search finds a better likeness one or more slats away. The whole patch then moves
+    // there and back: torn pieces in a scene that stands still, which is where a viewer sees them best (tests/v7-film,
+    // "bar"). dealias() cannot tell: both directions often answer each other, and the brightness matches better there.
+    // The edges tell it: they stayed. So in a place that hardly moves (the middle of the 5x5 vectors around is shorter
+    // than CALM_STILL), a block with a movement CALM_LONG or more away from that (or from none) gives it up when its
+    // edges are where the short movement says. A thing that really moves fast there has edges of its own, which are not.
+    // Measured: "bar" 42.65 -> 44.09 dB, visible faults 8.0 -> 1.4 % of its pictures; none of the other clips changed by
+    // more than 0.03 dB.
+    void Selection::calm(const Padded &a, const Padded &b, const Vector *v16, int cols, int rows, std::vector<V> &f,
+                         const SplitWork &split) const {
+        constexpr int AROUND = 2, SIDE = 12, EDGE = 2, PIXELS = SIDE * SIDE;
+        // the difference of the two gradients in the 12x12 window, and how much gradient there is
+        auto edges = [&](int c, int r, V v, int &there) {
+            const int bx = clampi(8 * c + ((v.x + 1) >> 1), -4, w - 4), by = clampi(8 * r + ((v.y + 1) >> 1), -4, h - 4);
+            const __m128i zero = _mm_setzero_si128(), twelve = _mm_setr_epi32(-1, -1, -1, 0);
+            __m128i apart = zero, sum = zero;
+            for (int y = -EDGE; y < SIDE - EDGE; y++) {
+                const __m128i p = _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(a.at(4, 8 * c - EDGE, 8 * r + y))), twelve);
+                const __m128i q = _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(b.at(4, bx - EDGE, by + y))), twelve);
+                apart = _mm_add_epi64(apart, _mm_sad_epu8(p, q));
+                sum = _mm_add_epi64(sum, _mm_sad_epu8(_mm_max_epu8(p, q), zero));
+            }
+            there = _mm_cvtsi128_si32(sum) + _mm_cvtsi128_si32(_mm_srli_si128(sum, 8));
+            return _mm_cvtsi128_si32(apart) + _mm_cvtsi128_si32(_mm_srli_si128(apart, 8));
+        };
+        bands(split, BANDS, [&](int band) {
+            for (int r = fr * band / BANDS; r < fr * (band + 1) / BANDS; r++) {
+                for (int c = 0; c < fc; c += 2) {   // the two columns of a 16x16 block
+                    V *const row = &f[(size_t) (r * fc)];
+                    const int end = std::min(c + 2, fc);
+                    bool any = false;
+                    for (int i = c; i < end; i++) any = any || dist(row[i].x, row[i].y, 0, 0) >= CALM_LONG / 2;
+                    if (!any) continue;
+                    int16_t x[25], y[25];
+                    int n = 0;
+                    for (int j = std::max(0, r / 2 - AROUND); j <= std::min(rows - 1, r / 2 + AROUND); j++) {
+                        for (int i = std::max(0, c / 2 - AROUND); i <= std::min(cols - 1, c / 2 + AROUND); i++) {
+                            x[n] = v16[j * cols + i].x;
+                            y[n++] = v16[j * cols + i].y;
+                        }
+                    }
+                    if (n == 0) continue;
+                    std::nth_element(x, x + n / 2, x + n);
+                    std::nth_element(y, y + n / 2, y + n);
+                    const V middle{x[n / 2], y[n / 2]};
+                    if (dist(middle.x, middle.y, 0, 0) >= CALM_STILL) continue;   // the place itself moves
+                    for (int i = c; i < end; i++) {
+                        const V own = row[i];
+                        int before = -1;
+                        for (const V v: {middle, V()}) {
+                            if (dist(v.x, v.y, own.x, own.y) < CALM_LONG || dist(v.x, v.y, 0, 0) >= dist(own.x, own.y, 0, 0)
+                                || gone(16 * i + v.x, 16 * r + v.y)) {
+                                continue;
+                            }
+                            int there = 0, unused = 0;
+                            const int here = edges(i, r, v, there);
+                            if (before < 0) before = edges(i, r, own, unused);
+                            if (there >= CALM_EDGES * PIXELS && here * 16 <= CALM_SAME * there && here <= before + CALM_WORSE * PIXELS) {
+                                row[i] = v;
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -911,6 +993,8 @@ namespace enhance {
             dealias(F, G, pa, pb, split);
             dealias(G, f16, pb, pa, split);
         }
+        calm(pa, pb, vf, cols, rows, F, split);
+        calm(pb, pa, vg, cols, rows, G, split);
         STAGE("dealias");
         stage(STAGE_START);
         field(pa, pb, F, split);
@@ -1096,6 +1180,59 @@ namespace enhance {
         }
     }
 
+    // UI5: a block whose movement less than half of the blocks around share takes the one most of them agree on, where
+    // that one matches nearly as well: small holes and specks inside an object, seen as torn pieces
+    void Selection::mend(int p256, const SplitWork &split) {
+        static const int RING[16][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-2, -2}, {2, -2}, {-2, 2}, {2, 2},
+                                        {-3, 0}, {3, 0}, {0, -3}, {0, 3}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+        const Padded &pa = sa->planes, &pb = sb->planes;
+        snap = out;
+        bands(split, BANDS, [&](int band) {
+            for (int r = fr * band / BANDS; r < fr * (band + 1) / BANDS; r++) {
+                for (int c = 0; c < fc; c++) {
+                    const size_t at = (size_t) (r * fc + c);
+                    const V own = snap[at];
+                    const int r0 = std::max(0, r - MEND_RADIUS), r1 = std::min(fr - 1, r + MEND_RADIUS);
+                    const int c0 = std::max(0, c - MEND_RADIUS), c1 = std::min(fc - 1, c + MEND_RADIUS);
+                    auto movingAs = [&](V v) {
+                        int n = 0;
+                        for (int rr = r0; rr <= r1; rr++) {
+                            const V *row = &snap[(size_t) (rr * fc)];
+                            for (int cc = c0; cc <= c1; cc++) n += dist(row[cc].x, row[cc].y, v.x, v.y) <= MEND_NEAR;
+                        }
+                        return n;
+                    };
+                    auto matched = [&](V v) {
+                        const int ax = 16 * c - part(v.x, p256), ay = 16 * r - part(v.y, p256);
+                        if (gone(ax, ay) || gone(ax + v.x, ay + v.y)) return OUTSIDE * AREA;
+                        return windowSad(pa, ax, ay, pb, ax + v.x, ay + v.y, INT_MAX);
+                    };
+                    const int mine = movingAs(own);
+                    if (2 * mine >= (r1 - r0 + 1) * (c1 - c0 + 1)) continue;
+                    const int allowed = std::min(MEND_GOOD * AREA, mode[at] == MODE_BOTH ? matched(own) + MEND_WORSE * AREA
+                                                                                        : MEND_ONE * AREA);
+                    int best = mine * MEND_RATIO;
+                    V v = own;
+                    for (const auto &q: RING) {
+                        const int cc = c + q[0], rr = r + q[1];
+                        if (cc < 0 || rr < 0 || cc >= fc || rr >= fr) continue;
+                        const V u = snap[(size_t) (rr * fc + cc)];
+                        if (u == v || dist(u.x, u.y, own.x, own.y) <= MEND_NEAR) continue;
+                        const int n = movingAs(u);
+                        if (n >= MEND_LEAST && n > best && matched(u) <= allowed) {
+                            best = n;
+                            v = u;
+                        }
+                    }
+                    if (!(v == own)) {
+                        out[at] = v;
+                        mode[at] = MODE_BOTH;
+                    }
+                }
+            }
+        });
+    }
+
     void Selection::trusting(int p256, const SplitWork &split) {
         const Padded &pa = sa->planes, &pb = sb->planes;   // NATIVE5-FIX2: the shared sources
         const std::vector<int> &actA = sa->act, &actB = sb->act;
@@ -1106,20 +1243,31 @@ namespace enhance {
             for (int r = fr * band / BANDS; r < fr * (band + 1) / BANDS; r++) {
                 for (int c = 0; c < fc; c++) {
                     const size_t k = (size_t) (r * fc + c);
-                    if ((mode[k] & 3) != MODE_BOTH) continue;
                     const V v = out[k];
+                    int others = 0;   // UI5: neighbours that move otherwise
+                    for (int rr = std::max(0, r - 1); rr <= std::min(fr - 1, r + 1); rr++) {
+                        for (int cc = std::max(0, c - 1); cc <= std::min(fc - 1, c + 1); cc++) {
+                            const V u = out[(size_t) (rr * fc + cc)];
+                            others += dist(u.x, u.y, v.x, v.y) > LOOSE_NEAR;
+                        }
+                    }
+                    const uint8_t loose = others > LOOSE_OTHERS ? 1 << 4 : 0;
+                    bad[k] = loose;
+                    if ((mode[k] & 3) != MODE_BOTH) continue;
                     const int ax = clampi(16 * c - part(v.x, p256), -16, 2 * w);
                     const int ay = clampi(16 * r - part(v.y, p256), -16, 2 * h);
                     const int bx = clampi(ax + v.x, -16, 2 * w), by = clampi(ay + v.y, -16, 2 * h);
                     const uint8_t *p = pa.at((ax & 1) | (ay & 1) << 1, ax >> 1, ay >> 1);
                     const uint8_t *q = pb.at((bx & 1) | (by & 1) << 1, bx >> 1, by >> 1);
                     const int d = kernel::sad8(p, pa.stride, q, pb.stride, INT_MAX);
-                    bad[k] = d >= TRUST_DIFF * 64 && (d >> 6) * 256 * 16 >= TRUST_DETAIL
-                             * std::min(activityAt(actA, ax, ay), activityAt(actB, bx, by));
+                    bad[k] = (uint8_t) (loose + (d >= TRUST_DIFF * 64 && (d >> 6) * 256 * 16 >= TRUST_DETAIL
+                                                 * std::min(activityAt(actA, ax, ay), activityAt(actB, bx, by))));
                 }
             }
         });
-        // the share of bad blocks in the 7x7 around (inside the picture): sums of columns, then of rows
+        // the share of bad (and of loose) blocks in the 7x7 around (inside the picture): sums of columns, then of rows.
+        // Both in one number: at most 7 of each in a column (bad: 0 .. 15, loose: from 16), 49 in all (split below)
+        static_assert(TRUST_RADIUS == 3, "a column's bad blocks are at most 15");
         std::vector<uint16_t> &col = sums;
         col.assign(N, 0);
         for (int c = 0; c < fc; c++) {
@@ -1132,11 +1280,23 @@ namespace enhance {
         for (int r = 0; r < fr; r++) {
             const int rows = std::min(fr - 1, r + TRUST_RADIUS) - std::max(0, r - TRUST_RADIUS) + 1;
             for (int c = 0; c < fc; c++) {
-                int s = 0;
+                int s = 0, loose = 0;
                 const int i0 = std::max(0, c - TRUST_RADIUS), i1 = std::min(fc - 1, c + TRUST_RADIUS);
-                for (int i = i0; i <= i1; i++) s += col[(size_t) (r * fc + i)];
-                const int share = 100 * s / (rows * (i1 - i0 + 1));
-                trusted[(size_t) (r * fc + c)] = (uint8_t) clampi((TRUST_TO - share) * 16 / (TRUST_TO - TRUST_FROM), 0, 16);
+                for (int i = i0; i <= i1; i++) {
+                    s += col[(size_t) (r * fc + i)] & 15;
+                    loose += col[(size_t) (r * fc + i)] >> 4;
+                }
+                const int all = rows * (i1 - i0 + 1), share = 100 * s / all, apart = 100 * loose / all;
+                trusted[(size_t) (r * fc + c)] = (uint8_t) std::min(
+                        clampi((TRUST_TO - share) * 16 / (TRUST_TO - TRUST_FROM), 0, 16),
+                        share < LOOSE_BAD ? 16 : clampi((LOOSE_TO - apart) * 16 / (LOOSE_TO - LOOSE_FROM), 0, 16));
+            }
+        }
+        // a block nobody trusts moves nowhere: its neighbours are not drawn with its movement either
+        for (size_t k = 0; k < N; k++) {
+            if (trusted[k] == 0) {
+                out[k] = V();
+                mode[k] = MODE_BOTH;
             }
         }
     }
@@ -1205,6 +1365,9 @@ namespace enhance {
                 mode[k] = MODE_FROM;
             }
         }
+        STAGE("graphics");
+        mend(p256, split);
+        STAGE("mend");
         trusting(p256, split);
         STAGE("trust");
         drawn.resize(N);

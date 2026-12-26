@@ -281,7 +281,7 @@ namespace enhance {
             a.restore = false;
         }
         // NATIVE5-FIX4: what is missed in the grace after a start or a seek, counted apart (and still judged)
-        const uint64_t missedNow = s.repeated - std::min(s.repeated, s.cutSubstitutes);
+        const uint64_t missedNow = s.missed();
         if (missedNow > graceMissedSeen && inGrace(now)) {
             s.graceMisses += missedNow - graceMissedSeen;
         }
