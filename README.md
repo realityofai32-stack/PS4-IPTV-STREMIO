@@ -108,6 +108,14 @@ channel logos and the programme guide load by themselves.
     <td align="center"><sub><b>Themes</b></sub></td>
     <td align="center"><sub><b>Add Source</b></sub></td>
   </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/1.2.0/home_aurora.jpg" alt="Home in the Aurora theme"></td>
+    <td width="50%"><img src="docs/screenshots/1.2.0/home_dusk.jpg" alt="Home in the Dusk theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Home in <b>Aurora</b></sub></td>
+    <td align="center"><sub>Home in <b>Dusk</b></sub></td>
+  </tr>
 </table>
 
 [1.2.0 release notes](docs/releases/v1.2.0.md) · [Install](#install) · [User guide](docs/USER-GUIDE.md)
@@ -126,8 +134,9 @@ after starting?** That was fixed in 1.1.1, and 1.2.0 includes the fix.
 - **Seven languages:** English, Turkish, German, Spanish, French, Portuguese and Russian.
 
 <sub>Home, Discover, Series, Movies, Themes and Add Source were captured on a PS4 with V7 Player Premium 1.2.0; film and
-series artwork belongs to its owners. Film page, Sources, Player and the Live TV pictures show the same interface drawn on a PC, with
-invented channels and add-ons and the open film Tears of Steel (© Blender Foundation, CC BY 3.0).
+series artwork belongs to its owners. Film page, Sources, Player, the Live TV pictures and the Aurora and Dusk pictures show the same interface
+drawn on a PC, with invented channels and add-ons, open films (Tears of Steel, Sintel and Charge, © Blender Foundation,
+CC BY) and Metropolis (1927).
 [CREDITS.txt](docs/screenshots/1.2.0/CREDITS.txt)</sub>
 
 ## Lite and Premium

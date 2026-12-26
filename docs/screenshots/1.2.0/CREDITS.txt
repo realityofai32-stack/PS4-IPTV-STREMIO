@@ -7,7 +7,11 @@ Film and series artwork and titles belong to their owners. They come from the ca
 add-ons, identify works, and imply no affiliation with or endorsement by their owners. V7 Player includes no content.
 
 Drawn by V7 Player 1.2.0's own interface code on a PC (tests/ui-preview), not PS4 captures:
-  film.jpg, sources.jpg, player.jpg, livetv.jpg, livetv_guide.jpg, channels.jpg
-The channels, the programme guide, the add-ons and the stream list in them are invented for the pictures. The film is
-Tears of Steel (2012), (c) Blender Foundation | mango.blender.org, Creative Commons Attribution 3.0.
+  film.jpg, sources.jpg, player.jpg, livetv.jpg, livetv_guide.jpg, channels.jpg,
+  home_aurora.jpg, home_dusk.jpg
+The channels, the programme guide, the add-ons and the stream list in them are invented for the pictures. The films are:
+- Tears of Steel (2012), (c) Blender Foundation | mango.blender.org, Creative Commons Attribution 3.0
+- Sintel (2010), (c) Blender Foundation | durian.blender.org, Creative Commons Attribution 3.0
+- Charge (2022), (c) Blender Foundation | studio.blender.org, Creative Commons Attribution 4.0
+- Metropolis (1927), the film's period artwork
 V7 Player is not affiliated with or endorsed by the Blender Foundation.
